@@ -111,7 +111,7 @@ func serve(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	eng.OnBucket = func(br engine.BucketResult) { logBucket(log, eng.Config, br) }
+	eng.OnBucket = func(br engine.BucketResult) { logBucket(log, eng.Config(), br) }
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

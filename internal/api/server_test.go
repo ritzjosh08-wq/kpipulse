@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/engine"
+	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 	"github.com/ritzjosh08-wq/kpipulse/internal/sim"
 	"github.com/ritzjosh08-wq/kpipulse/web"
 )
@@ -87,7 +88,7 @@ func TestIngestNDJSONThenQuery(t *testing.T) {
 	for eng.Metrics.Windows.Load() < 29 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	var kpis []engine.KPISeries
+	var kpis []model.KPISeries
 	getJSON(t, srv.URL+"/api/kpis?points=10", &kpis)
 	if len(kpis) != 5 || kpis[0].Name != "sessions" || len(kpis[0].Points) != 10 {
 		t.Fatalf("kpis: %d series, first %q with %d points", len(kpis), kpis[0].Name, len(kpis[0].Points))

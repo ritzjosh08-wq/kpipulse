@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/engine"
+	"github.com/ritzjosh08-wq/kpipulse/internal/store"
 	"github.com/ritzjosh08-wq/kpipulse/internal/stream"
 )
 
@@ -173,15 +174,15 @@ func peekNonSpace(br *bufio.Reader) (byte, error) {
 }
 
 func (s *Server) kpis(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.eng.Store.KPIs(intParam(r, "points", 180, 1, 10000)))
+	writeJSON(w, http.StatusOK, s.eng.Store.KPIs(intParam(r, "points", 180, 1, 10000), time.Time{}, time.Time{}))
 }
 
 func (s *Server) anomalies(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.eng.Store.Anomalies(intParam(r, "limit", 50, 1, 500)))
+	writeJSON(w, http.StatusOK, s.eng.Store.Anomalies(store.AnomalyQuery{Limit: intParam(r, "limit", 50, 1, 500)}))
 }
 
 func (s *Server) incidents(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.eng.Store.Incidents())
+	writeJSON(w, http.StatusOK, s.eng.Store.Incidents(""))
 }
 
 func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {

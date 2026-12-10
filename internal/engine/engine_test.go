@@ -40,7 +40,7 @@ func realIncidents(p *Pipeline, kpi string, window sim.Incident) []Incident {
 	from := sim.New(sim.Config{}).Time(window.StartMinute)
 	to := from.Add(time.Duration(window.Minutes) * time.Minute)
 	var out []Incident
-	for _, inc := range p.Store.Incidents() {
+	for _, inc := range p.Store.Incidents("") {
 		if inc.KPI == kpi && inc.Status != StatusDismissed && inc.Start.Before(to) && inc.End.After(from) {
 			out = append(out, inc)
 		}
@@ -101,11 +101,11 @@ func TestEndToEndBotTraffic(t *testing.T) {
 func TestQuietRunHasNoIncidents(t *testing.T) {
 	for _, seed := range []int64{1, 2, 3} {
 		p := runSim(t, sim.Config{Seed: seed, Quiet: true}, 600)
-		points := p.Metrics.Windows.Load() * int64(len(p.Config.KPIs))
+		points := p.Metrics.Windows.Load() * int64(len(p.Config().KPIs))
 		if rate := float64(p.Metrics.Anomalies.Load()) / float64(points); rate >= 0.01 {
 			t.Errorf("seed %d: %.2f%% anomalous points, want < 1%%", seed, 100*rate)
 		}
-		for _, inc := range p.Store.Incidents() {
+		for _, inc := range p.Store.Incidents("") {
 			if inc.Status != StatusDismissed {
 				t.Errorf("seed %d: incident on a quiet run: %+v", seed, inc)
 			}
@@ -131,7 +131,7 @@ func TestOutageShowsAsZero(t *testing.T) {
 	}
 	p.Flush()
 	var zeroes, flagged int
-	for _, pt := range p.Store.KPIs(0)[0].Points { // sessions
+	for _, pt := range p.Store.KPIs(0, time.Time{}, time.Time{})[0].Points { // sessions
 		if pt.Value == 0 {
 			zeroes++
 			if pt.Anomaly {
@@ -143,7 +143,7 @@ func TestOutageShowsAsZero(t *testing.T) {
 		t.Fatalf("gap buckets: %d zero, %d flagged; want 5 and 5", zeroes, flagged)
 	}
 	// Conversion rate in the gap is 0/0: no data, not an anomaly.
-	for _, s := range p.Store.KPIs(0) {
+	for _, s := range p.Store.KPIs(0, time.Time{}, time.Time{}) {
 		if s.Name != "conversion_rate" {
 			continue
 		}
@@ -160,7 +160,7 @@ func TestOutageShowsAsZero(t *testing.T) {
 			t.Fatalf("conversion NaN points = %d, want 5", nan)
 		}
 	}
-	if _, err := json.Marshal(p.Store.KPIs(0)); err != nil {
+	if _, err := json.Marshal(p.Store.KPIs(0, time.Time{}, time.Time{})); err != nil {
 		t.Fatalf("NaN broke JSON encoding: %v", err)
 	}
 }
@@ -178,11 +178,11 @@ func TestIncidentTracker(t *testing.T) {
 	// A one-bucket blip is dismissed after 3 quiet buckets.
 	tr.Observe(at(1), anom(0, -4))
 	for i := 1; i <= 2; i++ {
-		if ch := tr.Observe(at(i+1), nil); len(ch) != 0 {
+		if ch, _ := tr.Observe(at(i+1), nil); len(ch) != 0 {
 			t.Fatalf("resolved too early at quiet bucket %d", i)
 		}
 	}
-	ch := tr.Observe(at(4), nil)
+	ch, _ := tr.Observe(at(4), nil)
 	if len(ch) != 1 || ch[0].Status != StatusDismissed {
 		t.Fatalf("blip = %+v, want dismissed", ch)
 	}
@@ -200,7 +200,7 @@ func TestIncidentTracker(t *testing.T) {
 			score = -9
 		}
 		a := anom(i, score)
-		last = tr.Observe(at(i+1), a)
+		last, _ = tr.Observe(at(i+1), a)
 		if a[0].IncidentID != "INC-0002" {
 			t.Fatalf("anomaly %d got incident %q", i, a[0].IncidentID)
 		}
@@ -212,7 +212,7 @@ func TestIncidentTracker(t *testing.T) {
 	if inc.TopCause != "device=android (94%)" {
 		t.Fatalf("TopCause = %q", inc.TopCause)
 	}
-	if fl := tr.Flush(); len(fl) != 1 || fl[0].Status != StatusResolved {
+	if fl := tr.Flush(at(30)); len(fl) != 1 || fl[0].Status != StatusResolved {
 		t.Fatalf("flush = %+v", fl)
 	}
 	if Describe(nil) != "no clear cause" {
@@ -220,43 +220,11 @@ func TestIncidentTracker(t *testing.T) {
 	}
 }
 
-func TestStore(t *testing.T) {
-	cfg := DefaultConfig()
-	kpis, _ := cfg.CompileKPIs()
-	s := NewStore(kpis, 3)
-	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < 5; i++ {
-		s.Apply(BucketResult{Points: map[string]Point{"sessions": {Time: t0.Add(time.Duration(i) * time.Minute), Value: nf(float64(i))}}})
-	}
-	pts := s.KPIs(0)[0].Points
-	if len(pts) != 3 || pts[0].Value != 2 {
-		t.Fatalf("history = %+v", pts)
-	}
-	if got := s.KPIs(2)[0].Points; len(got) != 2 || got[1].Value != 4 {
-		t.Fatalf("KPIs(2) = %+v", got)
-	}
-	for i := 0; i < 600; i++ {
-		s.Apply(BucketResult{Anomalies: []Anomaly{{ID: string(rune('a' + i%26))}}})
-	}
-	if n := len(s.Anomalies(0)); n != maxAnomalies {
-		t.Fatalf("kept %d anomalies", n)
-	}
-	s.Apply(BucketResult{Incidents: []Incident{
-		{ID: "INC-0001", Status: StatusResolved, Start: t0.Add(time.Hour)},
-		{ID: "INC-0002", Status: StatusOpen, Start: t0},
-		{ID: "INC-0003", Status: StatusResolved, Start: t0.Add(2 * time.Hour)},
-	}})
-	got := s.Incidents()
-	if got[0].ID != "INC-0002" || got[1].ID != "INC-0003" || got[2].ID != "INC-0001" {
-		t.Fatalf("incident order = %s %s %s", got[0].ID, got[1].ID, got[2].ID)
-	}
-}
-
 func TestHubNeverBlocks(t *testing.T) {
-	h := NewHub(nil)
+	h := NewHub(nil, 2)
 	ch, cancel := h.Subscribe(1)
-	h.Publish(Message{Event: "a"})
-	h.Publish(Message{Event: "b"}) // buffer full: dropped, not blocked
+	h.Publish("a", nil)
+	h.Publish("b", nil) // buffer full: dropped, not blocked
 	if h.Dropped() != 1 || (<-ch).Event != "a" {
 		t.Fatal("hub did not drop the second message")
 	}

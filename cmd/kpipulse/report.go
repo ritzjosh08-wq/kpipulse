@@ -12,6 +12,7 @@ import (
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/detect"
 	"github.com/ritzjosh08-wq/kpipulse/internal/engine"
+	"github.com/ritzjosh08-wq/kpipulse/internal/store"
 )
 
 // Summary describes a replay run.
@@ -63,11 +64,11 @@ func buildReport(p *engine.Pipeline, from, to time.Time, elapsed time.Duration) 
 		Events: m.EventsIngested.Load(), Late: m.EventsLate.Load(), Rejected: m.EventsRejected.Load(),
 		Windows: m.Windows.Load(), Anomalies: m.Anomalies.Load(),
 		Elapsed: elapsed.Round(time.Millisecond).String(),
-	}, Anomalies: p.Store.Anomalies(0)}
+	}, Anomalies: p.Store.Anomalies(store.AnomalyQuery{})}
 	if s := elapsed.Seconds(); s > 0 {
 		r.Summary.EventsPerSec = math.Round(float64(r.Summary.Events) / s)
 	}
-	for _, inc := range p.Store.Incidents() {
+	for _, inc := range p.Store.Incidents("") {
 		if inc.Status == engine.StatusDismissed {
 			r.Summary.Dismissed++
 			continue

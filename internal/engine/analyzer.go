@@ -9,54 +9,24 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/detect"
+	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 	"github.com/ritzjosh08-wq/kpipulse/internal/num"
 	"github.com/ritzjosh08-wq/kpipulse/internal/rootcause"
 	"github.com/ritzjosh08-wq/kpipulse/internal/stream"
 )
 
-// Point is one analysed bucket of one KPI, as drawn on the dashboard.
-type Point struct {
-	Time     time.Time `json:"t"`
-	Value    num.Float `json:"v"`
-	Expected num.Float `json:"e"`
-	Lower    num.Float `json:"lo"`
-	Upper    num.Float `json:"hi"`
-	Anomaly  bool      `json:"a,omitempty"`
-}
-
-// Anomaly is one KPI value the detectors agreed was abnormal, with its
-// explanation and business impact.
-type Anomaly struct {
-	ID            string            `json:"id"`
-	KPI           string            `json:"kpi"`
-	Time          time.Time         `json:"time"`
-	Value         num.Float         `json:"value"`
-	Expected      num.Float         `json:"expected"`
-	Score         num.Float         `json:"score"`
-	RobustScore   num.Float         `json:"robust_score"`
-	Confidence    float64           `json:"confidence"`
-	Severity      string            `json:"severity"`
-	Direction     string            `json:"direction"` // spike | drop
-	Votes         int               `json:"votes"`
-	Causes        []rootcause.Cause `json:"causes"`
-	Impact        num.Float         `json:"impact"` // actual − expected of ImpactMeasure
-	ImpactMeasure string            `json:"impact_measure,omitempty"`
-	IncidentID    string            `json:"incident_id,omitempty"`
-}
-
-// BucketResult is everything learned from one closed window. It is what
-// the pipeline stores and streams to dashboards.
-type BucketResult struct {
-	Start     time.Time        `json:"start"`
-	End       time.Time        `json:"end"`
-	Rows      float64          `json:"rows"`
-	Points    map[string]Point `json:"points"`
-	Anomalies []Anomaly        `json:"anomalies"`
-	Incidents []Incident       `json:"incidents,omitempty"` // incidents changed by this bucket
-}
+// Domain types live in package model; these aliases keep engine call
+// sites short.
+type (
+	// Point is one analysed bucket of one KPI.
+	Point = model.Point
+	// Anomaly is one abnormal KPI value with its explanation.
+	Anomaly = model.Anomaly
+	// BucketResult is everything learned from one closed window.
+	BucketResult = model.BucketResult
+)
 
 // ErrBucketChange is returned by Reconfigure when the bucket size differs:
 // existing models and windows are tied to the old size.

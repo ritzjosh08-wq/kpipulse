@@ -6,15 +6,84 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/ritzjosh08-wq/kpipulse/internal/alert"
+	"github.com/ritzjosh08-wq/kpipulse/internal/detect"
+	"github.com/ritzjosh08-wq/kpipulse/internal/model"
+	"github.com/ritzjosh08-wq/kpipulse/internal/store"
 	"github.com/ritzjosh08-wq/kpipulse/internal/stream"
 )
 
+// CalibrationStats is feedback statistics for one KPI.
+type CalibrationStats = detect.CalibrationStats
+
 // ---------------------------------------------------------------- metrics
+
+// Histogram is a Prometheus-style cumulative histogram of durations. It is
+// safe for concurrent use and allocation-free on Observe.
+type Histogram struct {
+	bounds []float64 // upper bounds in seconds, ascending
+	counts []atomic.Int64
+	count  atomic.Int64
+	sumNs  atomic.Int64
+}
+
+// NewHistogram creates a histogram with upper bounds in seconds.
+func NewHistogram(bounds ...float64) *Histogram {
+	b := append([]float64(nil), bounds...)
+	sort.Float64s(b)
+	return &Histogram{bounds: b, counts: make([]atomic.Int64, len(b)+1)}
+}
+
+// Observe records one duration.
+func (h *Histogram) Observe(d time.Duration) {
+	h.counts[sort.SearchFloat64s(h.bounds, d.Seconds())].Add(1)
+	h.count.Add(1)
+	h.sumNs.Add(int64(d))
+}
+
+// Count returns the number of observations.
+func (h *Histogram) Count() int64 { return h.count.Load() }
+
+// Quantile estimates the q-quantile (0..1) in seconds as the upper bound
+// of the bucket containing it: +Inf in the overflow bucket, NaN if empty.
+func (h *Histogram) Quantile(q float64) float64 {
+	n := h.count.Load()
+	if n == 0 {
+		return math.NaN()
+	}
+	rank := max(int64(math.Ceil(q*float64(n))), 1)
+	var cum int64
+	for i := range h.bounds {
+		if cum += h.counts[i].Load(); cum >= rank {
+			return h.bounds[i]
+		}
+	}
+	return math.Inf(1)
+}
+
+func (h *Histogram) write(w io.Writer, name, help string) error {
+	if _, err := fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s histogram\n", name, help, name); err != nil {
+		return err
+	}
+	var cum int64
+	for i, b := range h.bounds {
+		cum += h.counts[i].Load()
+		if _, err := fmt.Fprintf(w, "%s_bucket{le=\"%g\"} %d\n", name, b, cum); err != nil {
+			return err
+		}
+	}
+	cum += h.counts[len(h.bounds)].Load()
+	_, err := fmt.Fprintf(w, "%s_bucket{le=\"+Inf\"} %d\n%s_sum %g\n%s_count %d\n",
+		name, cum, name, float64(h.sumNs.Load())/1e9, name, h.count.Load())
+	return err
+}
 
 // Metrics holds operational counters, exported in Prometheus text format.
 // All fields are safe for concurrent use.
@@ -24,10 +93,18 @@ type Metrics struct {
 	EventsRejected atomic.Int64
 	Windows        atomic.Int64
 	Anomalies      atomic.Int64
-	Incidents      atomic.Int64 // incidents opened
+	Incidents      atomic.Int64 // incidents confirmed
 	LastBucket     atomic.Int64 // unix seconds of the last analysed bucket
 	QueueLength    atomic.Int64
 	StreamDropped  atomic.Int64 // SSE messages dropped for slow clients
+	StoreErrors    atomic.Int64
+	// BucketLatency is the time to analyse and store one closed window.
+	BucketLatency *Histogram
+}
+
+// NewMetrics returns metrics with latency buckets from 50µs to 1s.
+func NewMetrics() *Metrics {
+	return &Metrics{BucketLatency: NewHistogram(0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.1, 1)}
 }
 
 // WritePrometheus writes all metrics in the Prometheus exposition format.
@@ -41,41 +118,52 @@ func (m *Metrics) WritePrometheus(w io.Writer) error {
 		{"kpipulse_events_rejected_total", "counter", "Events rejected as invalid or by backpressure.", m.EventsRejected.Load()},
 		{"kpipulse_windows_total", "counter", "Windows analysed.", m.Windows.Load()},
 		{"kpipulse_anomalies_total", "counter", "Anomalous KPI points detected.", m.Anomalies.Load()},
-		{"kpipulse_incidents_total", "counter", "Incidents opened.", m.Incidents.Load()},
+		{"kpipulse_incidents_total", "counter", "Incidents confirmed.", m.Incidents.Load()},
 		{"kpipulse_last_bucket_seconds", "gauge", "Start of the last analysed bucket (unix seconds).", m.LastBucket.Load()},
 		{"kpipulse_queue_length", "gauge", "Events waiting in the ingest queue.", m.QueueLength.Load()},
 		{"kpipulse_stream_dropped_total", "counter", "Live-stream messages dropped for slow clients.", m.StreamDropped.Load()},
+		{"kpipulse_store_errors_total", "counter", "Failed writes to the store.", m.StoreErrors.Load()},
 	}
 	for _, r := range rows {
 		if _, err := fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n%s %d\n", r.name, r.help, r.name, r.kind, r.name, r.v); err != nil {
 			return err
 		}
 	}
+	if m.BucketLatency != nil {
+		return m.BucketLatency.write(w, "kpipulse_bucket_analysis_seconds", "Time to analyse one closed window.")
+	}
 	return nil
 }
 
 // -------------------------------------------------------------------- hub
 
-// Message is one server-sent event: a name and a JSON payload.
+// Message is one server-sent event: a sequential ID, a name and a JSON
+// payload.
 type Message struct {
+	ID    uint64
 	Event string
 	Data  []byte
 }
 
-// Hub fans messages out to subscribers. Publish never blocks: a
+// Hub fans messages out to subscribers and remembers the most recent ones
+// for clients that reconnect with Last-Event-ID. Publish never blocks: a
 // subscriber whose buffer is full misses the message, and it is counted.
 type Hub struct {
 	mu      sync.Mutex
 	subs    map[chan Message]struct{}
 	dropped *atomic.Int64
+	next    uint64
+	ring    []Message
+	pos     int // next slot to overwrite once the ring is full
 }
 
-// NewHub creates a hub that counts dropped messages in dropped (may be nil).
-func NewHub(dropped *atomic.Int64) *Hub {
+// NewHub creates a hub remembering replay messages and counting dropped
+// messages in dropped (may be nil).
+func NewHub(dropped *atomic.Int64, replay int) *Hub {
 	if dropped == nil {
 		dropped = new(atomic.Int64)
 	}
-	return &Hub{subs: map[chan Message]struct{}{}, dropped: dropped}
+	return &Hub{subs: map[chan Message]struct{}{}, dropped: dropped, ring: make([]Message, 0, max(replay, 1))}
 }
 
 // Subscribe returns a channel of messages and a function to unsubscribe.
@@ -94,10 +182,19 @@ func (h *Hub) Subscribe(buffer int) (<-chan Message, func()) {
 	}
 }
 
-// Publish sends msg to every subscriber without blocking.
-func (h *Hub) Publish(msg Message) {
+// Publish assigns the next ID, remembers the message and sends it to every
+// subscriber without blocking.
+func (h *Hub) Publish(event string, data []byte) Message {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.next++
+	msg := Message{ID: h.next, Event: event, Data: data}
+	if len(h.ring) < cap(h.ring) {
+		h.ring = append(h.ring, msg)
+	} else {
+		h.ring[h.pos] = msg
+		h.pos = (h.pos + 1) % len(h.ring)
+	}
 	for ch := range h.subs {
 		select {
 		case ch <- msg:
@@ -105,6 +202,32 @@ func (h *Hub) Publish(msg Message) {
 			h.dropped.Add(1)
 		}
 	}
+	return msg
+}
+
+// Since returns remembered messages with ID > id, oldest first. complete is
+// false when some messages after id were already forgotten, so the client
+// should reload its state instead of relying on the replay.
+func (h *Hub) Since(id uint64) (msgs []Message, complete bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.ring) == 0 || id >= h.next {
+		return nil, id <= h.next
+	}
+	n := len(h.ring)
+	for i := 0; i < n; i++ {
+		if m := h.ring[(h.pos+i)%n]; m.ID > id {
+			msgs = append(msgs, m)
+		}
+	}
+	return msgs, msgs[0].ID == id+1
+}
+
+// LastID returns the ID of the most recent message (0 if none).
+func (h *Hub) LastID() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.next
 }
 
 // Subscribers returns the number of active subscribers.
@@ -117,152 +240,89 @@ func (h *Hub) Subscribers() int {
 // Dropped returns how many messages were dropped.
 func (h *Hub) Dropped() int64 { return h.dropped.Load() }
 
-// ------------------------------------------------------------------ store
-
-// maxAnomalies is how many recent anomalies the store keeps.
-const maxAnomalies = 500
-
-// KPISeries is a KPI's definition plus its recent history.
-type KPISeries struct {
-	Name        string  `json:"name"`
-	Expr        string  `json:"expr"`
-	Description string  `json:"description,omitempty"`
-	Unit        string  `json:"unit,omitempty"`
-	Direction   string  `json:"direction"`
-	Points      []Point `json:"points"`
-}
-
-// Store keeps recent results in memory for the API. Readers (HTTP
-// handlers) and the single writer (pipeline) are synchronised by an RWMutex.
-type Store struct {
-	mu        sync.RWMutex
-	history   int
-	kpis      []KPI
-	points    map[string][]Point
-	anomalies []Anomaly
-	incidents map[string]Incident
-}
-
-// NewStore creates a store keeping history points per KPI.
-func NewStore(kpis []KPI, history int) *Store {
-	return &Store{history: max(history, 1), kpis: kpis, points: map[string][]Point{}, incidents: map[string]Incident{}}
-}
-
-// Apply records one bucket result.
-func (s *Store) Apply(br BucketResult) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for name, p := range br.Points {
-		pts := append(s.points[name], p)
-		if over := len(pts) - s.history; over > 0 {
-			pts = append(pts[:0:0], pts[over:]...)
-		}
-		s.points[name] = pts
-	}
-	s.anomalies = append(s.anomalies, br.Anomalies...)
-	if over := len(s.anomalies) - maxAnomalies; over > 0 {
-		s.anomalies = append(s.anomalies[:0:0], s.anomalies[over:]...)
-	}
-	for _, inc := range br.Incidents {
-		s.incidents[inc.ID] = inc
-	}
-}
-
-// SetKPIs replaces the KPI definitions after a config reload. History of
-// KPIs that still exist is kept.
-func (s *Store) SetKPIs(kpis []KPI) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.kpis = kpis
-}
-
-// KPIs returns every KPI with at most n recent points (n <= 0 means all).
-func (s *Store) KPIs(n int) []KPISeries {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]KPISeries, 0, len(s.kpis))
-	for _, k := range s.kpis {
-		pts := s.points[k.Name]
-		if n > 0 && len(pts) > n {
-			pts = pts[len(pts)-n:]
-		}
-		out = append(out, KPISeries{Name: k.Name, Expr: k.Expr, Description: k.Description, Unit: k.Unit,
-			Direction: string(k.Dir), Points: append([]Point{}, pts...)})
-	}
-	return out
-}
-
-// Anomalies returns at most limit anomalies, newest first.
-func (s *Store) Anomalies(limit int) []Anomaly {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if limit <= 0 || limit > len(s.anomalies) {
-		limit = len(s.anomalies)
-	}
-	out := make([]Anomaly, 0, limit)
-	for i := len(s.anomalies) - 1; i >= 0 && len(out) < limit; i-- {
-		out = append(out, s.anomalies[i])
-	}
-	return out
-}
-
-// Incidents returns all incidents: open first, then most recent first.
-func (s *Store) Incidents() []Incident {
-	s.mu.RLock()
-	out := make([]Incident, 0, len(s.incidents))
-	for _, inc := range s.incidents {
-		out = append(out, inc)
-	}
-	s.mu.RUnlock()
-	sort.Slice(out, func(i, j int) bool {
-		oi, oj := out[i].Status == StatusOpen, out[j].Status == StatusOpen
-		if oi != oj {
-			return oi
-		}
-		if !out[i].Start.Equal(out[j].Start) {
-			return out[i].Start.After(out[j].Start)
-		}
-		return out[i].ID > out[j].ID
-	})
-	return out
-}
-
 // --------------------------------------------------------------- pipeline
 
+// ErrNotFound is returned for unknown incident IDs.
+var ErrNotFound = errors.New("not found")
+
+// Options are optional collaborators of a Pipeline.
+type Options struct {
+	Store   *store.Store      // default: in-memory store
+	Alerts  *alert.Dispatcher // default: no alerting
+	Logger  *slog.Logger      // default: discard
+	BaseURL string            // dashboard URL used in alert links
+	Replay  int               // live-stream messages kept for resume; default 512
+}
+
 // Pipeline is the synchronous heart of KPI Pulse:
-// windower → analyzer → incident tracker → store → hub.
-// Its Ingest and Flush methods must be called from one goroutine; Store,
-// Hub and Metrics are safe to read concurrently.
+// windower → analyzer → incident tracker → store → hub → alerts.
+// Its mutating methods must be called from one goroutine; Store, Hub,
+// Metrics and Config are safe to read concurrently.
 type Pipeline struct {
-	Config  Config
-	Store   *Store
+	Store   *store.Store
 	Hub     *Hub
 	Metrics *Metrics
+	Alerts  *alert.Dispatcher
 	// OnBucket, if set, is called after every analysed bucket (e.g. logging).
 	OnBucket func(BucketResult)
 
+	cfg       atomic.Pointer[Config]
+	log       *slog.Logger
+	baseURL   string
 	windower  *stream.Windower
 	analyzer  *Analyzer
 	incidents *IncidentTracker
+	lastEnd   time.Time
 }
 
-// NewPipeline builds a pipeline from a configuration.
-func NewPipeline(cfg Config) (*Pipeline, error) {
+// NewPipeline builds a pipeline with an in-memory store and no alerting.
+func NewPipeline(cfg Config) (*Pipeline, error) { return NewPipelineWith(cfg, Options{}) }
+
+// NewPipelineWith builds a pipeline. If the store holds recovered state,
+// ID sequences, calibration and active incidents resume from it.
+func NewPipelineWith(cfg Config, o Options) (*Pipeline, error) {
 	an, err := NewAnalyzer(cfg)
 	if err != nil {
 		return nil, err
 	}
-	cfg = an.cfg // validated copy with defaults
-	m := &Metrics{}
-	return &Pipeline{
-		Config:    cfg,
-		Store:     NewStore(an.KPIs(), cfg.History),
-		Hub:       NewHub(&m.StreamDropped),
-		Metrics:   m,
+	cfg = an.Config()
+	if o.Store == nil {
+		o.Store = store.New(cfg.History)
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if o.Replay <= 0 {
+		o.Replay = 512
+	}
+	m := NewMetrics()
+	p := &Pipeline{
+		Store: o.Store, Hub: NewHub(&m.StreamDropped, o.Replay), Metrics: m, Alerts: o.Alerts,
+		log: o.Logger, baseURL: o.BaseURL,
 		windower:  stream.NewWindower(cfg.Bucket.D(), cfg.AllowedLateness.D()),
 		analyzer:  an,
 		incidents: NewIncidentTracker(cfg.IncidentGap, cfg.MinIncidentBuckets),
-	}, nil
+	}
+	p.cfg.Store(&cfg)
+	p.Store.SetKPIs(kpiInfo(an.KPIs()))
+	aSeq, iSeq := p.Store.MaxSeq()
+	an.SetSeq(aSeq)
+	p.incidents.SetSeq(iSeq)
+	an.Calibrator().Restore(p.Store.Calibration())
+	p.incidents.Adopt(p.Store.Incidents("active"))
+	return p, nil
+}
+
+// Config returns the configuration in use. Safe for concurrent use.
+func (p *Pipeline) Config() Config { return *p.cfg.Load() }
+
+func kpiInfo(kpis []KPI) []model.KPIInfo {
+	out := make([]model.KPIInfo, len(kpis))
+	for i, k := range kpis {
+		out[i] = model.KPIInfo{Name: k.Name, Expr: k.Formula.String(), Description: k.Description, Unit: k.Unit,
+			Format: k.Format, Owner: k.Owner, Tags: k.Tags, Direction: string(k.Dir), ImpactMeasure: k.ImpactMeasure}
+	}
+	return out
 }
 
 // Ingest validates one event, adds it to its window and analyses any
@@ -270,13 +330,13 @@ func NewPipeline(cfg Config) (*Pipeline, error) {
 func (p *Pipeline) Ingest(e stream.Event) error {
 	if err := e.Validate(); err != nil {
 		p.Metrics.EventsRejected.Add(1)
-		return err
+		return fmt.Errorf("invalid event: %w", err)
 	}
 	closed, added := p.windower.Add(e)
-	if !added {
-		p.Metrics.EventsLate.Add(1)
-	} else {
+	if added {
 		p.Metrics.EventsIngested.Add(1)
+	} else {
+		p.Metrics.EventsLate.Add(1)
 	}
 	for _, w := range closed {
 		p.process(w)
@@ -284,58 +344,145 @@ func (p *Pipeline) Ingest(e stream.Event) error {
 	return nil
 }
 
-// Flush analyses every open window and closes open incidents. Use it at
+// Flush analyses every open window and closes active incidents. Use it at
 // the end of a replay or on shutdown.
 func (p *Pipeline) Flush() {
 	for _, w := range p.windower.Flush() {
 		p.process(w)
 	}
-	if closed := p.incidents.Flush(); len(closed) > 0 {
-		br := BucketResult{Points: map[string]Point{}, Anomalies: []Anomaly{}, Incidents: closed}
-		p.Store.Apply(br)
-		p.publish(br)
+	if closed := p.incidents.Flush(p.lastEnd); len(closed) > 0 {
+		p.storeBucket(BucketResult{Points: map[string]Point{}, Anomalies: []Anomaly{}, Incidents: closed})
+		for _, inc := range closed {
+			p.publishIncident(inc)
+		}
 	}
 }
 
-// Reconfigure applies a new configuration (see Analyzer.Reconfigure). Like
-// Ingest it must be called from the pipeline goroutine.
+// Reconfigure applies a new configuration (see Analyzer.Reconfigure).
 func (p *Pipeline) Reconfigure(cfg Config) error {
 	if err := p.analyzer.Reconfigure(cfg); err != nil {
 		return err
 	}
-	p.Config = p.analyzer.Config()
-	p.Store.SetKPIs(p.analyzer.KPIs())
+	c := p.analyzer.Config()
+	p.cfg.Store(&c)
+	p.Store.SetKPIs(kpiInfo(p.analyzer.KPIs()))
 	return nil
+}
+
+// Acknowledge marks an incident as taken by who, with an optional note.
+func (p *Pipeline) Acknowledge(id, who, note string, at time.Time) (Incident, error) {
+	return p.updateIncident(id, func(inc *Incident) error {
+		inc.Acknowledge(who, note, at)
+		return nil
+	})
+}
+
+// AddNote attaches a comment to an incident.
+func (p *Pipeline) AddNote(id, who, text string, at time.Time) (Incident, error) {
+	return p.updateIncident(id, func(inc *Incident) error {
+		inc.AddNote(who, text, at)
+		return nil
+	})
+}
+
+// Feedback labels an incident true or false positive and feeds the label
+// to the calibrator, which adjusts that KPI's alert threshold.
+func (p *Pipeline) Feedback(id, label, who string, at time.Time) (Incident, error) {
+	inc, err := p.updateIncident(id, func(inc *Incident) error { return inc.SetLabel(label, who, at) })
+	if err != nil {
+		return inc, err
+	}
+	cal := p.analyzer.Calibrator()
+	cal.Record(inc.KPI, label == model.LabelTruePositive)
+	if err := p.Store.PutCalibration(cal.Stats()); err != nil {
+		p.storeFailed(err)
+	}
+	return inc, nil
+}
+
+// Calibration returns the feedback statistics per KPI. Safe for
+// concurrent use.
+func (p *Pipeline) Calibration() []CalibrationStats { return p.analyzer.Calibrator().Stats() }
+
+func (p *Pipeline) updateIncident(id string, fn func(*Incident) error) (Incident, error) {
+	inc, live := p.incidents.Get(id)
+	if !live {
+		stored, ok := p.Store.Incident(id)
+		if !ok {
+			return Incident{}, fmt.Errorf("incident %s: %w", id, ErrNotFound)
+		}
+		inc = &stored
+	}
+	if err := fn(inc); err != nil {
+		return *inc, err
+	}
+	if live && !inc.Active() {
+		p.incidents.Forget(id)
+	}
+	if err := p.Store.PutIncident(*inc); err != nil {
+		p.storeFailed(err)
+	}
+	p.publishIncident(*inc)
+	return *inc, nil
 }
 
 func (p *Pipeline) process(w *stream.Window) {
 	defer p.windower.Recycle(w) // the analyzer keeps no references to w
+	began := time.Now()
 	br := p.analyzer.Process(w)
-	br.Incidents = p.incidents.Observe(w.End, br.Anomalies)
-	for _, inc := range br.Incidents {
-		if inc.Status == StatusOpen && inc.Buckets == 1 {
+	var events []IncidentEvent
+	br.Incidents, events = p.incidents.Observe(w.End, br.Anomalies)
+	p.lastEnd = w.End
+	for _, ev := range events {
+		if ev.Kind == EventOpened {
 			p.Metrics.Incidents.Add(1)
 		}
+		p.alert(ev)
 	}
 	p.Metrics.Windows.Add(1)
 	p.Metrics.Anomalies.Add(int64(len(br.Anomalies)))
 	p.Metrics.LastBucket.Store(w.Start.Unix())
-	p.Store.Apply(br)
-	p.publish(br)
+	p.storeBucket(br)
+	p.Metrics.BucketLatency.Observe(time.Since(began))
+	if b, err := json.Marshal(br); err == nil { // cannot fail: floats are num.Float
+		p.Hub.Publish("bucket", b)
+	}
 	if p.OnBucket != nil {
 		p.OnBucket(br)
 	}
 }
 
-func (p *Pipeline) publish(br BucketResult) {
-	if p.Hub.Subscribers() == 0 {
+func (p *Pipeline) storeBucket(br BucketResult) {
+	if err := p.Store.ApplyBucket(br); err != nil {
+		p.storeFailed(err)
+	}
+}
+
+func (p *Pipeline) storeFailed(err error) {
+	p.Metrics.StoreErrors.Add(1)
+	p.log.Error("store write failed", "err", err)
+}
+
+func (p *Pipeline) publishIncident(inc Incident) {
+	if b, err := json.Marshal(inc); err == nil {
+		p.Hub.Publish("incident", b)
+	}
+}
+
+func (p *Pipeline) alert(ev IncidentEvent) {
+	if p.Alerts == nil {
 		return
 	}
-	b, err := json.Marshal(br)
-	if err != nil {
-		return // cannot happen: every float is a num.Float
+	a := alert.Alert{Event: ev.Kind, Incident: ev.Incident}
+	for _, k := range p.analyzer.KPIs() {
+		if k.Name == ev.Incident.KPI {
+			a.Owner, a.Tags = k.Owner, k.Tags
+		}
 	}
-	p.Hub.Publish(Message{Event: "bucket", Data: b})
+	if p.baseURL != "" {
+		a.URL = p.baseURL + "/#/incidents/" + ev.Incident.ID
+	}
+	p.Alerts.Submit(a)
 }
 
 // ----------------------------------------------------------------- engine
@@ -344,28 +491,46 @@ func (p *Pipeline) publish(br BucketResult) {
 // Callers should retry later (HTTP 503 + Retry-After).
 var ErrBackpressure = errors.New("engine: ingest queue is full")
 
+// ErrNotRunning is returned by commands when Run is not active.
+var ErrNotRunning = errors.New("engine: not running")
+
+type command struct {
+	fn   func(*Pipeline)
+	done chan struct{}
+}
+
 // Engine runs a Pipeline on its own goroutine, fed by a bounded queue so
-// that slow analysis never blocks HTTP handlers.
+// that slow analysis never blocks HTTP handlers. Commands that mutate
+// state (acknowledge, feedback, reload) run on the same goroutine, so the
+// pipeline itself needs no locks.
 type Engine struct {
 	*Pipeline
-	queue chan stream.Event
+	queue   chan stream.Event
+	cmds    chan command
+	running atomic.Bool
 }
 
 // New creates an engine with a queue of the given capacity.
-func New(cfg Config, queueSize int) (*Engine, error) {
-	p, err := NewPipeline(cfg)
+func New(cfg Config, queueSize int) (*Engine, error) { return NewWith(cfg, queueSize, Options{}) }
+
+// NewWith creates an engine with optional collaborators.
+func NewWith(cfg Config, queueSize int, o Options) (*Engine, error) {
+	p, err := NewPipelineWith(cfg, o)
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{Pipeline: p, queue: make(chan stream.Event, max(queueSize, 1))}, nil
+	return &Engine{Pipeline: p, queue: make(chan stream.Event, max(queueSize, 1)), cmds: make(chan command)}, nil
 }
+
+// Ready reports whether Run is processing events.
+func (e *Engine) Ready() bool { return e.running.Load() }
 
 // Ingest validates and enqueues an event without blocking. It returns
 // ErrBackpressure when the queue is full.
 func (e *Engine) Ingest(ev stream.Event) error {
 	if err := ev.Validate(); err != nil {
 		e.Metrics.EventsRejected.Add(1)
-		return err
+		return fmt.Errorf("invalid event: %w", err)
 	}
 	select {
 	case e.queue <- ev:
@@ -377,14 +542,66 @@ func (e *Engine) Ingest(ev stream.Event) error {
 	}
 }
 
-// Run processes events until ctx is cancelled, then drains the queue,
-// flushes open windows and returns.
+// Do runs fn on the pipeline goroutine and waits for it to finish.
+func (e *Engine) Do(ctx context.Context, fn func(*Pipeline)) error {
+	if !e.running.Load() {
+		return ErrNotRunning
+	}
+	c := command{fn: fn, done: make(chan struct{})}
+	select {
+	case e.cmds <- c:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	<-c.done // the command is running; it is short and must finish
+	return nil
+}
+
+// Acknowledge acknowledges an incident on the pipeline goroutine.
+func (e *Engine) Acknowledge(ctx context.Context, id, who, note string) (inc Incident, err error) {
+	if derr := e.Do(ctx, func(p *Pipeline) { inc, err = p.Acknowledge(id, who, note, time.Now().UTC()) }); derr != nil {
+		return Incident{}, derr
+	}
+	return inc, err
+}
+
+// AddNote attaches a comment to an incident on the pipeline goroutine.
+func (e *Engine) AddNote(ctx context.Context, id, who, text string) (inc Incident, err error) {
+	if derr := e.Do(ctx, func(p *Pipeline) { inc, err = p.AddNote(id, who, text, time.Now().UTC()) }); derr != nil {
+		return Incident{}, derr
+	}
+	return inc, err
+}
+
+// Feedback labels an incident on the pipeline goroutine.
+func (e *Engine) Feedback(ctx context.Context, id, label, who string) (inc Incident, err error) {
+	if derr := e.Do(ctx, func(p *Pipeline) { inc, err = p.Feedback(id, label, who, time.Now().UTC()) }); derr != nil {
+		return Incident{}, derr
+	}
+	return inc, err
+}
+
+// Reconfigure swaps the configuration on the pipeline goroutine.
+func (e *Engine) Reconfigure(ctx context.Context, cfg Config) (err error) {
+	if derr := e.Do(ctx, func(p *Pipeline) { err = p.Reconfigure(cfg) }); derr != nil {
+		return derr
+	}
+	return err
+}
+
+// Run processes events and commands until ctx is cancelled, then drains
+// the queue, flushes open windows and returns ctx.Err().
 func (e *Engine) Run(ctx context.Context) error {
+	e.running.Store(true)
+	defer e.running.Store(false)
 	for {
 		select {
 		case ev := <-e.queue:
 			_ = e.Pipeline.Ingest(ev) // already validated
 			e.Metrics.QueueLength.Store(int64(len(e.queue)))
+		case c := <-e.cmds:
+			c.fn(e.Pipeline)
+			close(c.done)
 		case <-ctx.Done():
 			for {
 				select {
