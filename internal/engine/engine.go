@@ -264,9 +264,8 @@ func (p *Pipeline) Ingest(e stream.Event) error {
 		p.Metrics.EventsRejected.Add(1)
 		return err
 	}
-	late := p.windower.Late
-	closed := p.windower.Add(e)
-	if p.windower.Late > late {
+	closed, added := p.windower.Add(e)
+	if !added {
 		p.Metrics.EventsLate.Add(1)
 	} else {
 		p.Metrics.EventsIngested.Add(1)
@@ -291,6 +290,7 @@ func (p *Pipeline) Flush() {
 }
 
 func (p *Pipeline) process(w *stream.Window) {
+	defer p.windower.Recycle(w) // the analyzer keeps no references to w
 	br := p.analyzer.Process(w)
 	br.Incidents = p.incidents.Observe(w.End, br.Anomalies)
 	for _, inc := range br.Incidents {
