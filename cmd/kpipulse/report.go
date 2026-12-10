@@ -12,6 +12,7 @@ import (
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/detect"
 	"github.com/ritzjosh08-wq/kpipulse/internal/engine"
+	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 	"github.com/ritzjosh08-wq/kpipulse/internal/store"
 )
 
@@ -49,12 +50,14 @@ type Report struct {
 	Episodes  []Episode         `json:"episodes"`
 	Incidents []engine.Incident `json:"incidents"`
 	Anomalies []engine.Anomaly  `json:"anomalies"`
+	Series    []model.KPISeries `json:"-"` // full history, for the HTML charts
 }
 
 var reportWriters = map[string]func(io.Writer, Report) error{
 	"text":     writeText,
 	"markdown": writeMarkdown,
 	"json":     writeJSONReport,
+	"html":     writeHTML,
 }
 
 func buildReport(p *engine.Pipeline, from, to time.Time, elapsed time.Duration) Report {
@@ -64,7 +67,8 @@ func buildReport(p *engine.Pipeline, from, to time.Time, elapsed time.Duration) 
 		Events: m.EventsIngested.Load(), Late: m.EventsLate.Load(), Rejected: m.EventsRejected.Load(),
 		Windows: m.Windows.Load(), Anomalies: m.Anomalies.Load(),
 		Elapsed: elapsed.Round(time.Millisecond).String(),
-	}, Anomalies: p.Store.Anomalies(store.AnomalyQuery{})}
+	}, Anomalies: p.Store.Anomalies(store.AnomalyQuery{}),
+		Series: p.Store.KPIs(p.Config().History, time.Time{}, time.Time{})}
 	if s := elapsed.Seconds(); s > 0 {
 		r.Summary.EventsPerSec = math.Round(float64(r.Summary.Events) / s)
 	}

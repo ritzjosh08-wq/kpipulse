@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,3 +93,70 @@ func TestThousands(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLReportBenchAndVersion(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "events.ndjson")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"generate", "-out", file, "-minutes", "540"}, &out, &errOut); code != 0 {
+		t.Fatalf("generate: %s", errOut.String())
+	}
+	out.Reset()
+	if code := run([]string{"replay", "-file", file, "-format", "html"}, &out, &errOut); code != 0 {
+		t.Fatalf("replay html: %s", errOut.String())
+	}
+	html := out.String()
+	for _, want := range []string{"<!doctype html>", "KPI Pulse incident report", "<svg", "region=eu → device=", "device=android"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html report missing %q", want)
+		}
+	}
+	for _, bad := range []string{"<script", "http://", "https://", "ZgotmplZ", "<no value>"} {
+		if strings.Contains(html, bad) {
+			t.Errorf("html report is not self-contained or mis-escaped: contains %q", bad)
+		}
+	}
+
+	out.Reset()
+	if code := run([]string{"bench", "-seeds", "1", "-minutes", "540", "-json"}, &out, &errOut); code != 0 {
+		t.Fatalf("bench: %s", errOut.String())
+	}
+	var sum struct {
+		Runs      int     `json:"runs"`
+		Detected  int     `json:"detected"`
+		Incidents int     `json:"incidents"`
+		EPS       float64 `json:"events_per_second"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &sum); err != nil || sum.Runs != 1 || sum.Detected != sum.Incidents || sum.EPS <= 0 {
+		t.Fatalf("bench summary %+v (%v)", sum, err)
+	}
+	if code := run([]string{"bench", "-minutes", "10"}, &out, &errOut); code != 1 {
+		t.Fatalf("bench with too few minutes: exit %d", code)
+	}
+
+	out.Reset()
+	if run([]string{"version"}, &out, &errOut) != 0 || !strings.HasPrefix(out.String(), "kpipulse dev") {
+		t.Fatalf("version = %q", out.String())
+	}
+}
+
+func TestLoadAlerts(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "alerts.json")
+	t.Setenv("HOOK", "http://127.0.0.1:1/hook")
+	_ = os.WriteFile(good, []byte(`{"webhooks":[{"id":"ops","url":"$HOOK","format":"slack"}],
+		"rules":[{"name":"critical","notifier":"ops","min_severity":"critical"}]}`), 0o600)
+	if _, err := loadAlerts(good, quietLog()); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "bad.json")
+	_ = os.WriteFile(bad, []byte(`{"rules":[{"name":"x","notifier":"missing"}]}`), 0o600)
+	if _, err := loadAlerts(bad, quietLog()); err == nil {
+		t.Fatal("rule with unknown notifier accepted")
+	}
+	_ = os.WriteFile(bad, []byte(`{"hooks":[]}`), 0o600)
+	if _, err := loadAlerts(bad, quietLog()); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+}
+
+func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

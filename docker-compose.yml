@@ -1,0 +1,25 @@
+# Live demo: simulated traffic, persistent state and hot-reloadable KPIs.
+#   docker compose up --build    then open http://localhost:8080
+services:
+  kpipulse:
+    build:
+      context: .
+      args:
+        VERSION: compose
+    image: kpipulse:latest
+    command: ["serve", "-addr", ":8080", "-config", "/etc/kpipulse/kpis.json", "-data", "/data", "-simulate", "-speed", "150ms"]
+    ports:
+      - "8080:8080"
+    environment:
+      # Set to require X-API-Key on the API (the dashboard asks for it in Settings).
+      KPIPULSE_API_KEY: ${KPIPULSE_API_KEY:-}
+    volumes:
+      - kpipulse-data:/data
+      # Edit configs/kpis.example.json while running: changes are applied live.
+      - ./configs/kpis.example.json:/etc/kpipulse/kpis.json:ro
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  kpipulse-data:

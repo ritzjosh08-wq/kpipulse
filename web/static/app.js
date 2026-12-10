@@ -434,7 +434,7 @@
     }));
   }
   function impactText(i) {
-    if (!valid(i.impact)) return "—";
+    if (!valid(i.impact) || !i.impact_measure) return "—";
     const m = i.impact_measure || "";
     const v = m === "revenue" ? cur.format(i.impact) : nf0.format(i.impact) + (m ? " " + m : "");
     return i.impact > 0 ? "+" + v : v;

@@ -5,3 +5,5 @@ report.md
 *.out
 .DS_Store
 .claude/
+data/
+report.html
