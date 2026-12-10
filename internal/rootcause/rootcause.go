@@ -1,7 +1,7 @@
 // Package rootcause explains a KPI anomaly by finding the dimension values
 // (segments) that caused it, using a counterfactual version of Adtributor
 // (Bhagwan et al., "Adtributor: Revenue Debugging in Advertising Systems",
-// NSDI 2014).
+// NSDI 2014), plus a one-level drill-down for two-dimensional causes.
 //
 // The original Adtributor works on additive metrics. KPI Pulse asks a
 // counterfactual question instead, which works for any formula, including
@@ -9,17 +9,16 @@
 //
 //	"If only segment v had behaved as expected, what would the KPI be?"
 //
-// For a dimension (say device) with actual total A and expected E:
+// For a dimension (say device) with actual KPI A:
 //
-//	CF_v = KPI(total − actual_v + expected_v)
-//	EP_v = (A − CF_v) / (A − E)        explanatory power: share of the
-//	                                   deviation that fixing v removes
-//	Surprise_v = JS divergence between v's expected share and actual share
+//	E    = KPI(total − Σ actual + Σ expected)   all values as expected
+//	CF_v = KPI(total − actual_v + expected_v)    only v fixed
+//	EP_v = (A − CF_v) / (A − E)                  explanatory power
+//	Surprise_v = mean JS divergence of v's expected vs actual share
 //
 // Within a dimension the most surprising values are taken until they
-// explain ≥ 67% of the change; a dimension is kept if its values explain
-// ≥ 50%. Dimensions are ranked by total surprise: a concentrated, unexpected
-// shift in one segment beats a change spread evenly across all of them.
+// explain ≥ 67%; a dimension is kept if its values explain ≥ 50%.
+// Dimensions are ranked by total surprise.
 package rootcause
 
 import (
@@ -30,7 +29,7 @@ import (
 	"github.com/ritzjosh08-wq/kpipulse/internal/num"
 )
 
-// Thresholds from the Adtributor paper.
+// Thresholds from the Adtributor paper, plus the drill-down gate.
 const (
 	// MinEP is the smallest explanatory power a single value needs to count.
 	MinEP = 0.10
@@ -38,8 +37,14 @@ const (
 	TargetEP = 0.67
 	// KeepEP is the explanatory power a dimension needs to be reported.
 	KeepEP = 0.50
-	// TopDimensions is how many dimensions are returned.
+	// TopDimensions is how many dimensions Analyze returns.
 	TopDimensions = 3
+	// MinDrillLift is how much more of the deviation a drill-down
+	// contributor must explain than its expected share of the segment. When
+	// a segment fails uniformly (every region of android equally), each
+	// inner value explains exactly its share, the lift is ~0 and there is
+	// no deeper root cause to report.
+	MinDrillLift = 0.2
 )
 
 // Slice is one dimension value with its actual and expected aggregates.
@@ -56,34 +61,54 @@ type Dimension struct {
 }
 
 // Contributor is one value that helps explain an anomaly. Actual and
-// Expected are the KPI evaluated on that segment alone.
+// Expected are the KPI evaluated on that segment alone; the shares are of
+// the KPI's first measure (or of rows for count-only KPIs).
 type Contributor struct {
 	Value            string    `json:"value"`
 	Actual           num.Float `json:"actual"`
 	Expected         num.Float `json:"expected"`
 	ExplanatoryPower float64   `json:"explanatory_power"`
 	Surprise         float64   `json:"surprise"`
+	ExpectedShare    float64   `json:"expected_share"`
+	ActualShare      float64   `json:"actual_share"`
 }
 
 // Cause is a dimension that explains an anomaly, with its contributors.
+// Drill, when set, is the best cause found *inside* the top contributor,
+// e.g. region=eu within device=android.
 type Cause struct {
 	Dimension        string        `json:"dimension"`
 	Contributors     []Contributor `json:"contributors"`
 	ExplanatoryPower float64       `json:"explanatory_power"`
 	Surprise         float64       `json:"surprise"`
+	Drill            *Cause        `json:"drill,omitempty"`
+}
+
+// Path returns the drill-down path of a cause, e.g.
+// ["device=android", "region=eu"].
+func (c Cause) Path() []string {
+	var out []string
+	for cur := &c; cur != nil && len(cur.Contributors) > 0; cur = cur.Drill {
+		out = append(out, cur.Dimension+"="+cur.Contributors[0].Value)
+	}
+	return out
 }
 
 // Analyze ranks the dimensions that best explain why kpi(total) deviates
 // from expectation. It returns at most TopDimensions causes, best first,
-// and nil when nothing explains the change.
+// and nil when nothing explains the change. Formulas using min() or max()
+// cannot be evaluated on counterfactual aggregates and return nil.
 func Analyze(kpi *expr.Expr, total expr.Env, dims []Dimension) []Cause {
-	actualKPI := kpi.Eval(total)
-	if !finite(actualKPI) {
+	if kpi.UsesExtremes() {
+		return nil
+	}
+	a := kpi.Eval(total)
+	if !finite(a) {
 		return nil
 	}
 	var causes []Cause
 	for _, d := range dims {
-		if c, ok := analyzeDimension(kpi, total, actualKPI, d); ok {
+		if c, ok := analyzeDimension(kpi, total, a, d); ok {
 			causes = append(causes, c)
 		}
 	}
@@ -99,16 +124,34 @@ func Analyze(kpi *expr.Expr, total expr.Env, dims []Dimension) []Cause {
 	return causes
 }
 
+// Drill repeats the analysis inside one segment: segment is that segment's
+// actual aggregate and dims its breakdown by the other dimensions. It
+// returns the best inner cause, or nil when the segment failed uniformly
+// (no contributor explains MinDrillLift more than its expected share).
+func Drill(kpi *expr.Expr, segment expr.Env, dims []Dimension) *Cause {
+	var best *Cause
+	bestLift := MinDrillLift
+	for _, c := range Analyze(kpi, segment, dims) {
+		top := c.Contributors[0]
+		if lift := top.ExplanatoryPower - top.ExpectedShare; lift >= bestLift {
+			c := c
+			best, bestLift = &c, lift
+		}
+	}
+	return best
+}
+
 func analyzeDimension(kpi *expr.Expr, total expr.Env, a float64, d Dimension) (Cause, bool) {
 	if len(d.Slices) == 0 {
 		return Cause{}, false
 	}
 	// E: the KPI if every value in this dimension had matched expectation.
-	terms := []term{{1, total}}
+	terms := make(linEnv, 0, 1+2*len(d.Slices))
+	terms = append(terms, term{1, total})
 	for _, s := range d.Slices {
 		terms = append(terms, term{-1, s.Actual}, term{1, s.Expected})
 	}
-	e := kpi.Eval(linEnv(terms))
+	e := kpi.Eval(terms)
 	deviation := a - e
 	if !finite(e) || math.Abs(deviation) <= 1e-12*math.Max(1, math.Abs(a)) {
 		return Cause{}, false
@@ -129,6 +172,8 @@ func analyzeDimension(kpi *expr.Expr, total expr.Env, a float64, d Dimension) (C
 			Expected:         num.Float(kpi.Eval(s.Expected)),
 			ExplanatoryPower: (a - cf) / deviation,
 			Surprise:         surprise(s, measures, actTot, expTot),
+			ExpectedShare:    share(value(s.Expected, measures, 0), expTot[0]),
+			ActualShare:      share(value(s.Actual, measures, 0), actTot[0]),
 		})
 	}
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].Surprise > cands[j].Surprise })
@@ -156,13 +201,10 @@ func analyzeDimension(kpi *expr.Expr, total expr.Env, a float64, d Dimension) (C
 }
 
 // shareTotals sums actual and expected values of each measure across all
-// slices, the denominators of the share distributions. An empty measure
+// slices: the denominators of the share distributions. An empty measure
 // list means the KPI only uses count(), so the row count is used.
 func shareTotals(slices []Slice, measures []string) (act, exp []float64) {
-	n := len(measures)
-	if n == 0 {
-		n = 1
-	}
+	n := max(len(measures), 1)
 	act, exp = make([]float64, n), make([]float64, n)
 	for _, s := range slices {
 		for i := 0; i < n; i++ {
@@ -181,7 +223,7 @@ func value(env expr.Env, measures []string, i int) float64 {
 }
 
 // surprise is the mean, over the KPI's measures, of the Jensen-Shannon
-// divergence contribution of this value's expected share p vs actual share q.
+// divergence term of this value's expected share p vs actual share q.
 func surprise(s Slice, measures []string, actTot, expTot []float64) float64 {
 	var total float64
 	for i := range actTot {
