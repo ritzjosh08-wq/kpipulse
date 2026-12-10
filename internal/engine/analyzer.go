@@ -58,15 +58,15 @@ type BucketResult struct {
 // baseline forecasts every tracked measure and the row count of one
 // segment (or of the total), so root cause knows what "expected" means.
 type baseline struct {
-	measures map[string]*detect.Holt
-	rows     *detect.Holt
+	measures map[string]*detect.HoltWinters
+	rows     *detect.HoltWinters
 }
 
 func newBaseline(measures []string, c detect.Config) *baseline {
-	b := &baseline{measures: make(map[string]*detect.Holt, len(measures)),
-		rows: detect.NewHolt(c.HoltAlpha, c.HoltBeta, c.RelStdFloor)}
+	b := &baseline{measures: make(map[string]*detect.HoltWinters, len(measures)),
+		rows: detect.NewHoltWinters(c.Alpha, c.Beta, c.Gamma, 0, c.RelStdFloor)}
 	for _, m := range measures {
-		b.measures[m] = detect.NewHolt(c.HoltAlpha, c.HoltBeta, c.RelStdFloor)
+		b.measures[m] = detect.NewHoltWinters(c.Alpha, c.Beta, c.Gamma, 0, c.RelStdFloor)
 	}
 	return b
 }
@@ -166,7 +166,7 @@ func (a *Analyzer) Process(w *stream.Window) BucketResult {
 			ID: fmt.Sprintf("A%05d", a.seq), KPI: k.Name, Time: w.Start,
 			Value: num.Float(v.Value), Expected: num.Float(v.Expected),
 			Score: num.Float(v.Score), RobustScore: num.Float(v.RobustScore),
-			Severity: detect.Severity(v.Score, v.RobustScore), Direction: "drop", Votes: v.Votes,
+			Severity: detect.Severity(v.Score, v.RobustScore, math.NaN()), Direction: "drop", Votes: v.Votes,
 			ImpactMeasure: k.ImpactMeasure, Causes: []rootcause.Cause{},
 		}
 		if v.Score > 0 {
