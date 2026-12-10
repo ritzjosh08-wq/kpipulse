@@ -90,7 +90,7 @@ func TestIngestNDJSONThenQuery(t *testing.T) {
 	}
 	var kpis []model.KPISeries
 	getJSON(t, srv.URL+"/api/kpis?points=10", &kpis)
-	if len(kpis) != 5 || kpis[0].Name != "sessions" || len(kpis[0].Points) != 10 {
+	if len(kpis) != 6 || kpis[0].Name != "sessions" || len(kpis[0].Points) != 10 {
 		t.Fatalf("kpis: %d series, first %q with %d points", len(kpis), kpis[0].Name, len(kpis[0].Points))
 	}
 	if v := float64(kpis[0].Points[9].Value); v < 5000 || v > 15000 {
@@ -218,7 +218,7 @@ func TestServerSentEvents(t *testing.T) {
 		}
 		if strings.HasPrefix(line, "data: ") && event == "bucket" {
 			var br engine.BucketResult
-			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &br); err != nil || len(br.Points) != 5 {
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &br); err != nil || len(br.Points) != 6 {
 				t.Fatalf("bad bucket payload: %v %s", err, line)
 			}
 		}

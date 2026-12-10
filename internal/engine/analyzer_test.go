@@ -158,7 +158,7 @@ func TestExampleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.History != 1440 || len(cfg.KPIs) != 5 || cfg.KPIs[2].Format != FormatCurrency {
+	if cfg.History != 1440 || len(cfg.KPIs) != 6 || cfg.KPIs[2].Format != FormatCurrency {
 		t.Fatalf("example config = %+v", cfg)
 	}
 	if _, err := LoadConfig("does-not-exist.json"); !errors.Is(err, os.ErrNotExist) {

@@ -155,7 +155,11 @@ func (t *IncidentTracker) Observe(end time.Time, anomalies []Anomaly) ([]Inciden
 		if peak {
 			inc.PeakScore = a.Score
 		}
-		if len(a.Causes) > 0 && (len(inc.Causes) == 0 || peak) {
+		// Keep the causes of the peak bucket, but prefer an explanation with
+		// a drill-down over one without when they blame the same segment.
+		deeper := len(a.Causes) > 0 && len(inc.Causes) > 0 && inc.Causes[0].Drill == nil &&
+			a.Causes[0].Drill != nil && topSegment(&Incident{Causes: a.Causes}) == topSegment(inc)
+		if len(a.Causes) > 0 && (len(inc.Causes) == 0 || peak || deeper) {
 			desc := Describe(a.Causes)
 			if desc != inc.TopCause {
 				inc.Log(a.Time, "cause", "Root cause: %s", desc)

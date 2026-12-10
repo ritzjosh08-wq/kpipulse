@@ -163,9 +163,21 @@ func (a *Analyzer) configure(cfg Config, initial bool) error {
 	return nil
 }
 
-// parallel runs fn(0..n-1) on at most workers goroutines and waits.
+// parallelScoreMin is the KPI count from which scoring fans out. Scoring
+// one KPI costs ~1µs, less than waking a goroutine, so small configs are
+// faster inline (profiling showed 78% of CPU in pthread_cond_signal).
+const parallelScoreMin = 32
+
+// parallel runs fn(0..n-1) on at most workers goroutines and waits. With
+// one task or one worker it runs inline.
 func parallel(n, workers int, fn func(i int)) {
 	if n == 0 {
+		return
+	}
+	if n == 1 || workers <= 1 {
+		for i := 0; i < n; i++ {
+			fn(i)
+		}
 		return
 	}
 	sem := make(chan struct{}, max(1, min(workers, n)))
@@ -188,7 +200,11 @@ func (a *Analyzer) Process(w *stream.Window) BucketResult {
 
 	// 1. Score every KPI. Each task owns one ensemble.
 	verdicts := make([]detect.Result, len(a.kpis))
-	parallel(len(a.kpis), a.cfg.Workers, func(i int) {
+	workers := a.cfg.Workers
+	if len(a.kpis) < parallelScoreMin {
+		workers = 1
+	}
+	parallel(len(a.kpis), workers, func(i int) {
 		a.ens[i].SetThresholdMultiplier(a.calib.Multiplier(a.kpis[i].Name))
 		verdicts[i] = a.ens[i].Observe(a.kpis[i].Formula.Eval(w.Total))
 	})

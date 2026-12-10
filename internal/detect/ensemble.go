@@ -147,6 +147,12 @@ func (e *Ensemble) Observe(x float64) Result {
 	if res.Anomaly {
 		e.hold++
 	} else {
+		if e.hold > 0 {
+			// The episode is over: drop the CUSUM sums it built up, or they
+			// keep voting for several more points and a single noisy
+			// z-score would be enough to raise a false alarm.
+			e.cusum.Reset()
+		}
 		e.hold = 0
 	}
 	switch {

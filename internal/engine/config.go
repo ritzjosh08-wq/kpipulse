@@ -122,6 +122,8 @@ func DefaultConfig() Config {
 				Direction: "down", ImpactMeasure: "revenue"},
 			{Name: "avg_order_value", Expr: "sum(revenue) / sum(orders)", Description: "Revenue per order",
 				Unit: "$", Format: FormatCurrency, Owner: "merchandising", Direction: "both"},
+			{Name: "checkout_latency_ms", Expr: "sum(checkout_ms) / sum(orders)", Description: "Mean checkout latency",
+				Unit: "ms", Format: FormatNumber, Owner: "platform", Tags: []string{"performance"}, Direction: "up"},
 		},
 	}
 	// The default config is a constant covered by tests; Validate only
@@ -168,7 +170,7 @@ func (c *Config) Validate() error {
 		c.IncidentGap = 3
 	}
 	if c.MinIncidentBuckets <= 0 {
-		c.MinIncidentBuckets = 2
+		c.MinIncidentBuckets = 3
 	}
 	if c.Workers <= 0 {
 		c.Workers = runtime.GOMAXPROCS(0)

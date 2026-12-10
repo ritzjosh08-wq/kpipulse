@@ -308,11 +308,11 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Bucket.D() != time.Minute || c.AllowedLateness.D() != 10*time.Second || len(c.KPIs) != 5 || c.Detector.Threshold != 3.5 {
+	if c.Bucket.D() != time.Minute || c.AllowedLateness.D() != 10*time.Second || len(c.KPIs) != 6 || c.Detector.Threshold != 3.5 {
 		t.Fatalf("example config = %+v", c)
 	}
 	def := DefaultConfig()
-	if def.History != 1440 || def.Workers < 1 || def.MaxCardinality != 200 || def.IncidentGap != 3 || def.MinIncidentBuckets != 2 {
+	if def.History != 1440 || def.Workers < 1 || def.MaxCardinality != 200 || def.IncidentGap != 3 || def.MinIncidentBuckets != 3 {
 		t.Fatalf("defaults = %+v", def)
 	}
 }

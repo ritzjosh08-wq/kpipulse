@@ -39,12 +39,13 @@ const (
 	KeepEP = 0.50
 	// TopDimensions is how many dimensions Analyze returns.
 	TopDimensions = 3
-	// MinDrillLift is how much more of the deviation a drill-down
-	// contributor must explain than its expected share of the segment. When
-	// a segment fails uniformly (every region of android equally), each
-	// inner value explains exactly its share, the lift is ~0 and there is
-	// no deeper root cause to report.
-	MinDrillLift = 0.2
+	// MinDrillLift is the concentration a drill-down cause needs:
+	// lift = (EP − expected share) / (1 − expected share) of the chosen
+	// values. It is ~0 when the segment failed uniformly (every region of
+	// android equally, so each explains just its share) and 1 when the
+	// chosen values explain everything; below MinDrillLift there is no
+	// deeper root cause to report.
+	MinDrillLift = 0.5
 )
 
 // Slice is one dimension value with its actual and expected aggregates.
@@ -126,19 +127,32 @@ func Analyze(kpi *expr.Expr, total expr.Env, dims []Dimension) []Cause {
 
 // Drill repeats the analysis inside one segment: segment is that segment's
 // actual aggregate and dims its breakdown by the other dimensions. It
-// returns the best inner cause, or nil when the segment failed uniformly
-// (no contributor explains MinDrillLift more than its expected share).
+// returns the most concentrated inner cause, or nil when the segment
+// failed uniformly (lift below MinDrillLift).
 func Drill(kpi *expr.Expr, segment expr.Env, dims []Dimension) *Cause {
 	var best *Cause
 	bestLift := MinDrillLift
 	for _, c := range Analyze(kpi, segment, dims) {
-		top := c.Contributors[0]
-		if lift := top.ExplanatoryPower - top.ExpectedShare; lift >= bestLift {
+		if lift := Lift(c); lift >= bestLift {
 			c := c
 			best, bestLift = &c, lift
 		}
 	}
 	return best
+}
+
+// Lift measures how concentrated a cause is: (EP − s) / (1 − s), where s
+// is the chosen values' combined expected share. 0 means they explain no
+// more than their size; 1 means they explain everything.
+func Lift(c Cause) float64 {
+	var share float64
+	for _, ct := range c.Contributors {
+		share += ct.ExpectedShare
+	}
+	if share >= 1 {
+		return 0
+	}
+	return (math.Min(c.ExplanatoryPower, 1) - share) / (1 - share)
 }
 
 func analyzeDimension(kpi *expr.Expr, total expr.Env, a float64, d Dimension) (Cause, bool) {

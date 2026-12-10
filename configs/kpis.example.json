@@ -4,7 +4,7 @@
   "history": 1440,
   "max_cardinality": 200,
   "incident_gap": 3,
-  "min_incident_buckets": 2,
+  "min_incident_buckets": 3,
   "detector": {
     "threshold": 3.5,
     "warmup": 15,
@@ -78,6 +78,18 @@
       "direction": "both",
       "format": "currency",
       "owner": "merchandising"
+    },
+    {
+      "name": "checkout_latency_ms",
+      "expr": "sum(checkout_ms) / sum(orders)",
+      "description": "Mean checkout latency",
+      "unit": "ms",
+      "format": "number",
+      "owner": "platform",
+      "tags": [
+        "performance"
+      ],
+      "direction": "up"
     }
   ],
   "workers": 0
