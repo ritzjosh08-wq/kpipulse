@@ -168,6 +168,14 @@ func (s *Store) Apply(br BucketResult) {
 	}
 }
 
+// SetKPIs replaces the KPI definitions after a config reload. History of
+// KPIs that still exist is kept.
+func (s *Store) SetKPIs(kpis []KPI) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kpis = kpis
+}
+
 // KPIs returns every KPI with at most n recent points (n <= 0 means all).
 func (s *Store) KPIs(n int) []KPISeries {
 	s.mu.RLock()
@@ -287,6 +295,17 @@ func (p *Pipeline) Flush() {
 		p.Store.Apply(br)
 		p.publish(br)
 	}
+}
+
+// Reconfigure applies a new configuration (see Analyzer.Reconfigure). Like
+// Ingest it must be called from the pipeline goroutine.
+func (p *Pipeline) Reconfigure(cfg Config) error {
+	if err := p.analyzer.Reconfigure(cfg); err != nil {
+		return err
+	}
+	p.Config = p.analyzer.Config()
+	p.Store.SetKPIs(p.analyzer.KPIs())
+	return nil
 }
 
 func (p *Pipeline) process(w *stream.Window) {

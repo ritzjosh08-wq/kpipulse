@@ -1,7 +1,7 @@
 {
   "bucket": "1m",
   "allowed_lateness": "10s",
-  "history": 240,
+  "history": 1440,
   "max_cardinality": 200,
   "incident_gap": 3,
   "min_incident_buckets": 2,
@@ -20,10 +20,65 @@
     "rel_std_floor": 0.002
   },
   "kpis": [
-    {"name": "sessions", "expr": "sum(sessions)", "description": "Visits to the store", "direction": "both"},
-    {"name": "orders", "expr": "sum(orders)", "description": "Completed orders", "direction": "down", "impact_measure": "revenue"},
-    {"name": "revenue", "expr": "sum(revenue)", "description": "Gross revenue", "unit": "$", "direction": "down", "impact_measure": "revenue"},
-    {"name": "conversion_rate", "expr": "100 * sum(orders) / sum(sessions)", "description": "Orders per session", "unit": "%", "direction": "down", "impact_measure": "revenue"},
-    {"name": "avg_order_value", "expr": "sum(revenue) / sum(orders)", "description": "Revenue per order", "unit": "$", "direction": "both"}
-  ]
+    {
+      "name": "sessions",
+      "expr": "sum(sessions)",
+      "description": "Visits to the store",
+      "direction": "both",
+      "format": "number",
+      "owner": "growth",
+      "tags": [
+        "traffic"
+      ]
+    },
+    {
+      "name": "orders",
+      "expr": "sum(orders)",
+      "description": "Completed orders",
+      "direction": "down",
+      "impact_measure": "revenue",
+      "format": "number",
+      "owner": "checkout",
+      "tags": [
+        "revenue"
+      ]
+    },
+    {
+      "name": "revenue",
+      "expr": "sum(revenue)",
+      "description": "Gross revenue",
+      "unit": "$",
+      "direction": "down",
+      "impact_measure": "revenue",
+      "format": "currency",
+      "owner": "checkout",
+      "tags": [
+        "revenue"
+      ]
+    },
+    {
+      "name": "conversion_rate",
+      "expr": "100 * sum(orders) / sum(sessions)",
+      "description": "Orders per session",
+      "unit": "%",
+      "direction": "down",
+      "impact_measure": "revenue",
+      "format": "percent",
+      "owner": "checkout",
+      "tags": [
+        "revenue",
+        "funnel"
+      ]
+    },
+    {
+      "name": "avg_order_value",
+      "expr": "sum(revenue) / sum(orders)",
+      "description": "Revenue per order",
+      "unit": "$",
+      "direction": "both",
+      "format": "currency",
+      "owner": "merchandising"
+    }
+  ],
+  "workers": 0
 }

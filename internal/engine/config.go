@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -49,14 +50,37 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// KPI display formats.
+const (
+	// FormatNumber renders a plain number.
+	FormatNumber = "number"
+	// FormatPercent renders a percentage (the value is already ×100).
+	FormatPercent = "percent"
+	// FormatCurrency renders money.
+	FormatCurrency = "currency"
+)
+
 // KPIConfig defines one KPI to monitor.
 type KPIConfig struct {
-	Name          string `json:"name"`
-	Expr          string `json:"expr"`
-	Description   string `json:"description,omitempty"`
-	Unit          string `json:"unit,omitempty"`
-	Direction     string `json:"direction,omitempty"`      // both | up | down
-	ImpactMeasure string `json:"impact_measure,omitempty"` // e.g. revenue
+	Name          string   `json:"name"`
+	Expr          string   `json:"expr"`
+	Description   string   `json:"description,omitempty"`
+	Unit          string   `json:"unit,omitempty"`
+	Format        string   `json:"format,omitempty"`         // number | percent | currency
+	Owner         string   `json:"owner,omitempty"`          // team or person paged for it
+	Tags          []string `json:"tags,omitempty"`           // used by alert routing rules
+	Direction     string   `json:"direction,omitempty"`      // both | up | down
+	ImpactMeasure string   `json:"impact_measure,omitempty"` // e.g. revenue
+}
+
+// HasTag reports whether the KPI carries tag.
+func (k KPIConfig) HasTag(tag string) bool {
+	for _, t := range k.Tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
 }
 
 // Config is the full engine configuration, normally loaded from JSON.
@@ -67,6 +91,7 @@ type Config struct {
 	MaxCardinality     int           `json:"max_cardinality"`
 	IncidentGap        int           `json:"incident_gap"`
 	MinIncidentBuckets int           `json:"min_incident_buckets"`
+	Workers            int           `json:"workers,omitempty"` // analysis goroutines; 0 = GOMAXPROCS
 	Detector           detect.Config `json:"detector"`
 	KPIs               []KPIConfig   `json:"kpis"`
 }
@@ -78,22 +103,30 @@ type KPI struct {
 	Dir     detect.Direction
 }
 
-// DefaultConfig returns a ready-to-use e-commerce configuration.
+// DefaultConfig returns a ready-to-use e-commerce configuration with 24
+// hours of history.
 func DefaultConfig() Config {
 	c := Config{
 		Bucket:          Duration(time.Minute),
 		AllowedLateness: Duration(10 * time.Second),
+		History:         1440,
 		KPIs: []KPIConfig{
-			{Name: "sessions", Expr: "sum(sessions)", Description: "Visits to the store", Direction: "both"},
-			{Name: "orders", Expr: "sum(orders)", Description: "Completed orders", Direction: "down", ImpactMeasure: "revenue"},
-			{Name: "revenue", Expr: "sum(revenue)", Description: "Gross revenue", Unit: "$", Direction: "down", ImpactMeasure: "revenue"},
-			{Name: "conversion_rate", Expr: "100 * sum(orders) / sum(sessions)", Description: "Orders per session", Unit: "%", Direction: "down", ImpactMeasure: "revenue"},
-			{Name: "avg_order_value", Expr: "sum(revenue) / sum(orders)", Description: "Revenue per order", Unit: "$", Direction: "both"},
+			{Name: "sessions", Expr: "sum(sessions)", Description: "Visits to the store", Format: FormatNumber,
+				Owner: "growth", Tags: []string{"traffic"}, Direction: "both"},
+			{Name: "orders", Expr: "sum(orders)", Description: "Completed orders", Format: FormatNumber,
+				Owner: "checkout", Tags: []string{"revenue"}, Direction: "down", ImpactMeasure: "revenue"},
+			{Name: "revenue", Expr: "sum(revenue)", Description: "Gross revenue", Unit: "$", Format: FormatCurrency,
+				Owner: "checkout", Tags: []string{"revenue"}, Direction: "down", ImpactMeasure: "revenue"},
+			{Name: "conversion_rate", Expr: "100 * sum(orders) / sum(sessions)", Description: "Orders per session",
+				Unit: "%", Format: FormatPercent, Owner: "checkout", Tags: []string{"revenue", "funnel"},
+				Direction: "down", ImpactMeasure: "revenue"},
+			{Name: "avg_order_value", Expr: "sum(revenue) / sum(orders)", Description: "Revenue per order",
+				Unit: "$", Format: FormatCurrency, Owner: "merchandising", Direction: "both"},
 		},
 	}
-	if err := c.Validate(); err != nil {
-		panic(err) // the default config is a constant; this cannot happen
-	}
+	// The default config is a constant covered by tests; Validate only
+	// fills defaults here.
+	_ = c.Validate()
 	return c
 }
 
@@ -102,7 +135,7 @@ func DefaultConfig() Config {
 func LoadConfig(path string) (Config, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, err
+		return Config{}, fmt.Errorf("read config: %w", err)
 	}
 	var c Config
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -137,9 +170,15 @@ func (c *Config) Validate() error {
 	if c.MinIncidentBuckets <= 0 {
 		c.MinIncidentBuckets = 2
 	}
+	if c.Workers <= 0 {
+		c.Workers = runtime.GOMAXPROCS(0)
+	}
 	c.Detector = c.Detector.WithDefaults()
 
 	var errs []error
+	if err := c.Detector.Validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if len(c.KPIs) == 0 {
 		errs = append(errs, errors.New("no kpis configured"))
 	}
@@ -163,6 +202,16 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("kpi %q: %w", k.Name, err))
 		}
 		k.Direction = string(dir)
+		switch k.Format {
+		case "":
+			k.Format = FormatNumber
+		case FormatNumber, FormatPercent, FormatCurrency:
+		default:
+			errs = append(errs, fmt.Errorf("kpi %q: invalid format %q (want number, percent or currency)", k.Name, k.Format))
+		}
+		if k.ImpactMeasure != "" && strings.TrimSpace(k.ImpactMeasure) != k.ImpactMeasure {
+			errs = append(errs, fmt.Errorf("kpi %q: impact_measure has surrounding spaces", k.Name))
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -344,7 +344,7 @@ func TestConfig(t *testing.T) {
 		t.Fatalf("example config = %+v", c)
 	}
 	def := DefaultConfig()
-	if def.History != 240 || def.MaxCardinality != 200 || def.IncidentGap != 3 || def.MinIncidentBuckets != 2 {
+	if def.History != 1440 || def.Workers < 1 || def.MaxCardinality != 200 || def.IncidentGap != 3 || def.MinIncidentBuckets != 2 {
 		t.Fatalf("defaults = %+v", def)
 	}
 }

@@ -3,8 +3,10 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -35,6 +37,7 @@ type Anomaly struct {
 	Expected      num.Float         `json:"expected"`
 	Score         num.Float         `json:"score"`
 	RobustScore   num.Float         `json:"robust_score"`
+	Confidence    float64           `json:"confidence"`
 	Severity      string            `json:"severity"`
 	Direction     string            `json:"direction"` // spike | drop
 	Votes         int               `json:"votes"`
@@ -55,6 +58,10 @@ type BucketResult struct {
 	Incidents []Incident       `json:"incidents,omitempty"` // incidents changed by this bucket
 }
 
+// ErrBucketChange is returned by Reconfigure when the bucket size differs:
+// existing models and windows are tied to the old size.
+var ErrBucketChange = errors.New("bucket size cannot change while running; restart instead")
+
 // baseline forecasts every tracked measure and the row count of one
 // segment (or of the total), so root cause knows what "expected" means.
 type baseline struct {
@@ -63,10 +70,12 @@ type baseline struct {
 }
 
 func newBaseline(measures []string, c detect.Config) *baseline {
-	b := &baseline{measures: make(map[string]*detect.HoltWinters, len(measures)),
-		rows: detect.NewHoltWinters(c.Alpha, c.Beta, c.Gamma, 0, c.RelStdFloor)}
+	hw := func() *detect.HoltWinters {
+		return detect.NewHoltWinters(c.Alpha, c.Beta, c.Gamma, c.SeasonLength, c.RelStdFloor)
+	}
+	b := &baseline{measures: make(map[string]*detect.HoltWinters, len(measures)), rows: hw()}
 	for _, m := range measures {
-		b.measures[m] = detect.NewHoltWinters(c.Alpha, c.Beta, c.Gamma, 0, c.RelStdFloor)
+		b.measures[m] = hw()
 	}
 	return b
 }
@@ -93,31 +102,75 @@ func (b *baseline) learn(a *stream.Agg) {
 }
 
 // Analyzer scores each window for every KPI and explains anomalies. It is
-// driven by a single goroutine (the pipeline) but fans out internally.
+// driven by a single goroutine (the pipeline) and fans work out to a
+// bounded pool of Config.Workers goroutines.
 type Analyzer struct {
 	cfg      Config
 	kpis     []KPI
 	ens      []*detect.Ensemble
+	calib    *detect.Calibrator
 	measures []string
 	total    *baseline
 	segs     map[string]map[string]*baseline // dimension → value → baseline
+	cross    map[stream.CrossKey]*baseline   // two-dimensional cells for drill-down
 	seq      int
 	hold     int // consecutive buckets with anomalies
 }
 
 // NewAnalyzer validates cfg and builds one ensemble per KPI.
 func NewAnalyzer(cfg Config) (*Analyzer, error) {
-	if err := cfg.Validate(); err != nil {
+	a := &Analyzer{calib: detect.NewCalibrator()}
+	if err := a.configure(cfg, true); err != nil {
 		return nil, err
+	}
+	return a, nil
+}
+
+// Config returns the validated configuration in use.
+func (a *Analyzer) Config() Config { return a.cfg }
+
+// KPIs returns the compiled KPIs in configuration order.
+func (a *Analyzer) KPIs() []KPI { return a.kpis }
+
+// Calibrator returns the feedback calibrator (safe for concurrent use).
+func (a *Analyzer) Calibrator() *detect.Calibrator { return a.calib }
+
+// SetSeq sets the last anomaly sequence number, so IDs stay unique after a
+// restart that restored history.
+func (a *Analyzer) SetSeq(n int) { a.seq = max(a.seq, n) }
+
+// Reconfigure swaps in a new configuration. Detector state is kept for
+// every KPI whose formula, direction and detector settings are unchanged,
+// so a reload does not trigger a fresh warm-up. Segment baselines are kept
+// when the set of measures is unchanged. Changing the bucket size is
+// rejected with ErrBucketChange.
+func (a *Analyzer) Reconfigure(cfg Config) error {
+	return a.configure(cfg, false)
+}
+
+func (a *Analyzer) configure(cfg Config, initial bool) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if !initial && cfg.Bucket != a.cfg.Bucket {
+		return fmt.Errorf("%w (%v → %v)", ErrBucketChange, a.cfg.Bucket.D(), cfg.Bucket.D())
 	}
 	kpis, err := cfg.CompileKPIs()
 	if err != nil {
-		return nil, err
+		return err
 	}
+	old := map[string]int{}
+	for i, k := range a.kpis {
+		old[k.Name] = i
+	}
+	ens := make([]*detect.Ensemble, len(kpis))
 	set := map[string]bool{}
-	a := &Analyzer{cfg: cfg, kpis: kpis, segs: map[string]map[string]*baseline{}}
-	for _, k := range kpis {
-		a.ens = append(a.ens, detect.NewEnsemble(cfg.Detector, k.Dir))
+	for i, k := range kpis {
+		if j, ok := old[k.Name]; ok && a.kpis[j].Expr == k.Expr && a.kpis[j].Dir == k.Dir && a.cfg.Detector == cfg.Detector {
+			ens[i] = a.ens[j]
+		} else {
+			ens[i] = detect.NewEnsemble(cfg.Detector, k.Dir)
+		}
 		for _, m := range k.Formula.Measures() {
 			set[m] = true
 		}
@@ -125,36 +178,55 @@ func NewAnalyzer(cfg Config) (*Analyzer, error) {
 			set[k.ImpactMeasure] = true
 		}
 	}
+	measures := make([]string, 0, len(set))
 	for m := range set {
-		a.measures = append(a.measures, m)
+		measures = append(measures, m)
 	}
-	sort.Strings(a.measures)
-	a.total = newBaseline(a.measures, cfg.Detector)
-	return a, nil
+	sort.Strings(measures)
+
+	if initial || !slices.Equal(measures, a.measures) || a.cfg.Detector != cfg.Detector {
+		a.total = newBaseline(measures, cfg.Detector)
+		a.segs = map[string]map[string]*baseline{}
+		a.cross = map[stream.CrossKey]*baseline{}
+	}
+	a.cfg, a.kpis, a.ens, a.measures = cfg, kpis, ens, measures
+	return nil
 }
 
-// KPIs returns the compiled KPIs in configuration order.
-func (a *Analyzer) KPIs() []KPI { return a.kpis }
+// parallel runs fn(0..n-1) on at most workers goroutines and waits.
+func parallel(n, workers int, fn func(i int)) {
+	if n == 0 {
+		return
+	}
+	sem := make(chan struct{}, max(1, min(workers, n)))
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int) {
+			defer func() { <-sem; wg.Done() }()
+			fn(i)
+		}(i)
+	}
+	wg.Wait()
+}
 
-// Process analyses one closed window.
+// Process analyses one closed window. It does not keep references to w.
 func (a *Analyzer) Process(w *stream.Window) BucketResult {
 	res := BucketResult{Start: w.Start, End: w.End, Rows: w.Total.Count(),
 		Points: make(map[string]Point, len(a.kpis)), Anomalies: []Anomaly{}}
 
-	// 1. Score every KPI concurrently. Each goroutine owns one ensemble.
+	// 1. Score every KPI. Each task owns one ensemble.
 	verdicts := make([]detect.Result, len(a.kpis))
-	var wg sync.WaitGroup
-	for i := range a.kpis {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			verdicts[i] = a.ens[i].Observe(a.kpis[i].Formula.Eval(w.Total))
-		}(i)
-	}
-	wg.Wait()
+	parallel(len(a.kpis), a.cfg.Workers, func(i int) {
+		a.ens[i].SetThresholdMultiplier(a.calib.Multiplier(a.kpis[i].Name))
+		verdicts[i] = a.ens[i].Observe(a.kpis[i].Formula.Eval(w.Total))
+	})
 
 	totalExp := a.total.expected()
+	byName := make(map[string]*KPI, len(a.kpis))
 	for i, k := range a.kpis {
+		byName[k.Name] = &a.kpis[i]
 		v := verdicts[i]
 		res.Points[k.Name] = Point{Time: w.Start, Value: num.Float(v.Value), Expected: num.Float(v.Expected),
 			Lower: num.Float(v.Lower), Upper: num.Float(v.Upper), Anomaly: v.Anomaly}
@@ -163,39 +235,43 @@ func (a *Analyzer) Process(w *stream.Window) BucketResult {
 		}
 		a.seq++
 		an := Anomaly{
-			ID: fmt.Sprintf("A%05d", a.seq), KPI: k.Name, Time: w.Start,
+			ID: fmt.Sprintf("A%06d", a.seq), KPI: k.Name, Time: w.Start,
 			Value: num.Float(v.Value), Expected: num.Float(v.Expected),
-			Score: num.Float(v.Score), RobustScore: num.Float(v.RobustScore),
-			Severity: detect.Severity(v.Score, v.RobustScore, math.NaN()), Direction: "drop", Votes: v.Votes,
-			ImpactMeasure: k.ImpactMeasure, Causes: []rootcause.Cause{},
+			Score: num.Float(v.Score), RobustScore: num.Float(v.RobustScore), Confidence: v.Confidence,
+			Direction: "drop", Votes: v.Votes, ImpactMeasure: k.ImpactMeasure, Causes: []rootcause.Cause{},
 		}
 		if v.Score > 0 {
 			an.Direction = "spike"
 		}
+		rel := math.NaN()
 		if k.ImpactMeasure != "" {
-			an.Impact = num.Float(w.Total.Sum(k.ImpactMeasure) - totalExp.Sum(k.ImpactMeasure))
+			act, exp := w.Total.Sum(k.ImpactMeasure), totalExp.Sum(k.ImpactMeasure)
+			an.Impact = num.Float(act - exp)
+			if exp > 0 {
+				rel = (act - exp) / exp
+			}
 		}
+		an.Severity = detect.Severity(v.Score, v.RobustScore, rel)
 		res.Anomalies = append(res.Anomalies, an)
 	}
 
-	// 2. Explain anomalies concurrently. The dimension snapshot is shared
-	// read-only between goroutines.
+	// 2. Explain anomalies. Baselines are only read here; learning happens
+	// afterwards on this goroutine.
 	if len(res.Anomalies) > 0 {
 		dims := a.dimensions(w)
-		formula := map[string]*KPI{}
-		for i := range a.kpis {
-			formula[a.kpis[i].Name] = &a.kpis[i]
-		}
-		for i := range res.Anomalies {
-			wg.Add(1)
-			go func(an *Anomaly) {
-				defer wg.Done()
-				if c := rootcause.Analyze(formula[an.KPI].Formula, w.Total, dims); c != nil {
-					an.Causes = c
-				}
-			}(&res.Anomalies[i])
-		}
-		wg.Wait()
+		parallel(len(res.Anomalies), a.cfg.Workers, func(i int) {
+			an := &res.Anomalies[i]
+			f := byName[an.KPI].Formula
+			causes := rootcause.Analyze(f, w.Total, dims)
+			if len(causes) == 0 {
+				return
+			}
+			dim, val := causes[0].Dimension, causes[0].Contributors[0].Value
+			if seg := w.Slices[dim][val]; seg != nil {
+				causes[0].Drill = rootcause.Drill(f, seg, a.within(w, dim, val))
+			}
+			an.Causes = causes
+		})
 	}
 
 	// 3. Learn: only from normal buckets, unless anomalies have lasted so
@@ -234,6 +310,67 @@ func (a *Analyzer) dimensions(w *stream.Window) []rootcause.Dimension {
 		out = append(out, d)
 	}
 	return out
+}
+
+// within builds the breakdown of every other dimension inside the segment
+// dim=value, from the window's two-dimensional cells and their baselines.
+func (a *Analyzer) within(w *stream.Window, dim, value string) []rootcause.Dimension {
+	empty := stream.NewAgg()
+	var out []rootcause.Dimension
+	for _, d2 := range a.dimNames(w) {
+		if d2 == dim {
+			continue
+		}
+		actual := w.Within(dim, value, d2)
+		vals := map[string]bool{}
+		for v := range actual {
+			vals[v] = true
+		}
+		for k := range a.cross {
+			if v2, ok := crossOther(k, dim, value, d2); ok {
+				vals[v2] = true
+			}
+		}
+		names := make([]string, 0, len(vals))
+		for v := range vals {
+			names = append(names, v)
+		}
+		sort.Strings(names)
+		d := rootcause.Dimension{Name: d2}
+		for _, v2 := range names {
+			s := rootcause.Slice{Value: v2, Actual: empty, Expected: empty}
+			if act, ok := actual[v2]; ok {
+				s.Actual = act
+			}
+			if b, ok := a.cross[crossKey(dim, value, d2, v2)]; ok {
+				s.Expected = b.expected()
+			}
+			d.Slices = append(d.Slices, s)
+		}
+		if len(d.Slices) > 0 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// crossKey builds the canonical key (dimensions in alphabetical order).
+func crossKey(d1, v1, d2, v2 string) stream.CrossKey {
+	if d2 < d1 {
+		d1, v1, d2, v2 = d2, v2, d1, v1
+	}
+	return stream.CrossKey{Dim: d1, Value: v1, Dim2: d2, Value2: v2}
+}
+
+// crossOther returns the d2 value of k if k is a cell of dim=value × d2.
+func crossOther(k stream.CrossKey, dim, value, d2 string) (string, bool) {
+	switch {
+	case k.Dim == dim && k.Value == value && k.Dim2 == d2:
+		return k.Value2, true
+	case k.Dim2 == dim && k.Value2 == value && k.Dim == d2:
+		return k.Value, true
+	}
+	return "", false
 }
 
 // dimNames returns the sorted union of known and current dimension names.
@@ -296,6 +433,18 @@ func (a *Analyzer) learn(w *stream.Window) {
 			} else {
 				b.learn(empty)
 			}
+		}
+	}
+	for k := range w.Cross {
+		if _, ok := a.cross[k]; !ok && len(a.cross) < a.cfg.MaxCardinality*a.cfg.MaxCardinality && len(a.cross) < stream.MaxCrossCells {
+			a.cross[k] = newBaseline(a.measures, a.cfg.Detector)
+		}
+	}
+	for k, b := range a.cross {
+		if cell, ok := w.Cross[k]; ok {
+			b.learn(cell)
+		} else {
+			b.learn(empty)
 		}
 	}
 }
