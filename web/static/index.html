@@ -3,274 +3,198 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="KPI Pulse: real-time KPI anomaly detection and root cause">
 <title>KPI Pulse</title>
-<style>
-  :root {
-    --bg: #0b0f14; --panel: #121821; --panel2: #18202b; --line: #233042;
-    --text: #e6edf3; --muted: #8796a8; --faint: #5b6879;
-    --blue: #5aa2ff; --band: rgba(90,162,255,.13); --exp: #7f8ea3;
-    --red: #ff5d5d; --orange: #ff9f43; --amber: #f6c445; --green: #3ecf8e;
-    --radius: 10px;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.45 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px;
-    border-bottom: 1px solid var(--line); position: sticky; top: 0; background: rgba(11,15,20,.92);
-    backdrop-filter: blur(6px); z-index: 2; }
-  .brand { font-weight: 700; font-size: 17px; letter-spacing: .2px; }
-  .brand span { color: var(--blue); }
-  .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-  .dot.live { background: var(--green); box-shadow: 0 0 0 0 rgba(62,207,142,.6); animation: pulse 2s infinite; }
-  .dot.down { background: var(--red); }
-  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(62,207,142,.5) } 70% { box-shadow: 0 0 0 8px rgba(62,207,142,0) } 100% { box-shadow: 0 0 0 0 rgba(62,207,142,0) } }
-  .spacer { flex: 1; }
-  .stat { color: var(--muted); font-size: 13px; }
-  .stat b { color: var(--text); font-variant-numeric: tabular-nums; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; padding: 20px 24px; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; padding: 16px; } header { padding: 12px 16px; flex-wrap: wrap; } }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px 10px; min-width: 0; }
-  .card.alert { border-color: rgba(255,93,93,.55); box-shadow: inset 0 0 0 1px rgba(255,93,93,.18); }
-  .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .kpi-name { font-weight: 600; }
-  .kpi-expr { color: var(--faint); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .vals { display: flex; align-items: baseline; gap: 12px; margin: 6px 0 4px; flex-wrap: wrap; }
-  .value { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .exp { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-  .delta { font-size: 13px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--panel2); font-variant-numeric: tabular-nums; }
-  .delta.bad { color: var(--red); background: rgba(255,93,93,.12); }
-  .delta.ok { color: var(--muted); }
-  .hover { color: var(--muted); font-size: 12px; height: 16px; font-variant-numeric: tabular-nums; }
-  svg.chart { display: block; width: 100%; height: 130px; cursor: crosshair; }
-  .legend { display: flex; gap: 14px; color: var(--faint); font-size: 11px; margin-top: 2px; }
-  .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
-  aside { min-width: 0; }
-  .incidents { display: flex; flex-direction: column; gap: 10px; }
-  .inc { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
-  .inc.open { border-left: 3px solid var(--red); }
-  .inc-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .inc-id { color: var(--faint); font: 12px ui-monospace, Menlo, monospace; margin-left: auto; }
-  .pill { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 99px; }
-  .pill.open { background: rgba(255,93,93,.15); color: var(--red); }
-  .pill.resolved { background: rgba(62,207,142,.13); color: var(--green); }
-  .pill.minor { background: rgba(246,196,69,.13); color: var(--amber); }
-  .pill.major { background: rgba(255,159,67,.15); color: var(--orange); }
-  .pill.critical { background: var(--red); color: #1a0606; }
-  .inc-title { font-weight: 600; margin: 8px 0 2px; }
-  .inc-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .impact { font-weight: 650; }
-  .impact.neg { color: var(--red); } .impact.pos { color: var(--green); }
-  .cause { margin-top: 10px; }
-  .cause-dim { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
-  .bar { display: grid; grid-template-columns: 90px 1fr 42px; align-items: center; gap: 8px; font-size: 12px; margin: 3px 0; }
-  .bar-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bar-track { height: 7px; background: var(--panel2); border-radius: 99px; overflow: hidden; }
-  .bar-fill { height: 100%; background: linear-gradient(90deg, #ff7a7a, var(--red)); border-radius: 99px; }
-  .bar-pct { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .empty { color: var(--muted); background: var(--panel); border: 1px dashed var(--line); border-radius: var(--radius); padding: 22px; text-align: center; }
-</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6fde'/%3E%3Cpath d='M5 17h6l3-8 4 15 3-7h6' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+  // Apply the saved or system theme before first paint to avoid a flash.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("kp-theme"); } catch (e) {}
+    if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+<link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
-<header>
-  <div class="brand">KPI <span>Pulse</span></div>
-  <div class="status"><div id="dot" class="dot"></div><span id="conn">connecting…</span></div>
-  <div class="spacer"></div>
-  <div class="stat">bucket <b id="last">–</b></div>
-  <div class="stat">open incidents <b id="nopen">0</b></div>
-  <div class="stat">anomalies <b id="nanom">0</b></div>
-</header>
-<main>
-  <section>
-    <h2>Key performance indicators</h2>
-    <div id="grid" class="grid"></div>
-  </section>
-  <aside>
-    <h2>Incidents</h2>
-    <div id="incidents" class="incidents"></div>
-  </aside>
-</main>
-<script>
-"use strict";
-const MAX_POINTS = 180;
-const state = { kpis: [], incidents: new Map(), anomalies: 0 };
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const ok = (v) => typeof v === "number" && isFinite(v);
-const hhmm = (t) => new Date(t).toISOString().slice(11, 16);
+<a class="skip" href="#main">Skip to content</a>
 
-function fmt(v, unit) {
-  if (!ok(v)) return "–";
-  if (unit === "%") return v.toFixed(2) + "%";
-  const abs = Math.abs(v);
-  const digits = abs >= 1000 ? 0 : abs >= 100 ? 1 : 2;
-  const s = v.toLocaleString("en-US", { minimumFractionDigits: unit === "$" && abs < 1000 ? 2 : 0, maximumFractionDigits: digits });
-  return unit === "$" ? (v < 0 ? "−$" + s.replace("-", "") : "$" + s) : s;
-}
-function money(v) {
-  if (!ok(v)) return "–";
-  const a = Math.abs(v), sign = v < 0 ? "−" : "+";
-  const s = a >= 1e6 ? (a / 1e6).toFixed(2) + "M" : a >= 1e3 ? (a / 1e3).toFixed(1) + "k" : a.toFixed(0);
-  return sign + "$" + s;
-}
+<div class="shell">
+  <nav class="sidenav" aria-label="Primary">
+    <a class="brand" href="#/overview" aria-label="KPI Pulse home">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M5 17h6l3-8 4 15 3-7h6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>KPI&nbsp;Pulse</span>
+    </a>
+    <ul>
+      <li><a href="#/overview" data-route="overview"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg><span>Overview</span></a></li>
+      <li><a href="#/incidents" data-route="incidents"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3zm0 6v5m0 3v.5"/></svg><span>Incidents</span><b class="pill" id="nav-active" hidden>0</b></a></li>
+      <li><a href="#/kpis" data-route="kpis"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg><span>KPIs</span></a></li>
+      <li><a href="#/settings" data-route="settings"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17m10-10 2.1-2.1"/></svg><span>Settings</span></a></li>
+    </ul>
+    <p class="nav-foot"><span id="version">dev</span></p>
+  </nav>
 
-// ---------------------------------------------------------------- KPI cards
-function renderGrid() {
-  const grid = $("grid");
-  if (!state.kpis.length) { grid.innerHTML = '<div class="empty">Waiting for KPI definitions…</div>'; return; }
-  if (grid.children.length !== state.kpis.length || grid.querySelector(".empty")) {
-    grid.innerHTML = state.kpis.map((k) => `
-      <div class="card" id="card-${esc(k.name)}">
-        <div class="card-head"><div class="kpi-name">${esc(k.name.replace(/_/g, " "))}</div>
-          <div class="kpi-expr" title="${esc(k.expr)}">${esc(k.expr)}</div></div>
-        <div class="vals"><div class="value">–</div><div class="delta ok">–</div><div class="exp"></div></div>
-        <div class="hover"></div>
-        <svg class="chart"></svg>
-        <div class="legend"><span><i style="background:var(--blue)"></i>actual</span>
-          <span><i style="background:var(--exp)"></i>expected</span>
-          <span><i style="background:var(--band);height:8px"></i>normal band</span>
-          <span><i style="background:var(--red);width:8px;height:8px;border-radius:50%"></i>anomaly</span></div>
-      </div>`).join("");
-  }
-  state.kpis.forEach(renderCard);
-}
+  <div class="main-col">
+    <header class="topbar">
+      <div class="status" role="status" aria-live="polite">
+        <span class="dot" id="conn-dot" aria-hidden="true"></span>
+        <span id="conn-text">Connecting…</span>
+      </div>
+      <span class="stat" id="last-bucket" title="Start of the most recent analysed bucket"></span>
+      <div class="spacer"></div>
+      <div class="segmented" role="radiogroup" aria-label="Time range" id="range">
+        <button role="radio" data-range="60">1h</button>
+        <button role="radio" data-range="180">3h</button>
+        <button role="radio" data-range="360">6h</button>
+        <button role="radio" data-range="1440">24h</button>
+      </div>
+      <button class="btn icon" id="pause" aria-pressed="false" title="Pause live updates (P)">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path class="i-pause" d="M8 5v14M16 5v14"/><path class="i-play" d="M7 5l12 7-12 7z"/></svg>
+        <span class="sr-only">Pause live updates</span>
+      </button>
+      <button class="btn kbd-btn" id="open-palette" title="Command palette">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+        <span class="hide-sm">Search</span><kbd>Ctrl K</kbd>
+      </button>
+      <button class="btn icon" id="theme" title="Toggle theme (T)">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path class="i-moon" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/><g class="i-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g></svg>
+        <span class="sr-only">Toggle colour theme</span>
+      </button>
+    </header>
 
-function renderCard(k) {
-  const card = $("card-" + k.name);
-  if (!card) return;
-  const pts = k.points;
-  const last = [...pts].reverse().find((p) => ok(p.v));
-  const latest = pts[pts.length - 1];
-  card.classList.toggle("alert", !!(latest && latest.a));
-  card.querySelector(".value").textContent = last ? fmt(last.v, k.unit) : "–";
-  const delta = card.querySelector(".delta");
-  if (last && ok(last.e) && last.e !== 0) {
-    const d = (last.v - last.e) / Math.abs(last.e) * 100;
-    delta.textContent = (d >= 0 ? "+" : "") + d.toFixed(1) + "%";
-    delta.className = "delta " + (last.a ? "bad" : "ok");
-  } else { delta.textContent = "–"; delta.className = "delta ok"; }
-  card.querySelector(".exp").textContent = last && ok(last.e) ? "expected " + fmt(last.e, k.unit) : "learning…";
-  drawChart(card.querySelector("svg"), k, card.querySelector(".hover"));
-}
+    <main id="main" tabindex="-1">
+      <!-- Overview -->
+      <section class="view" data-view="overview" aria-labelledby="h-overview">
+        <div class="view-head">
+          <h1 id="h-overview">Overview</h1>
+          <p class="sub" id="overview-sub">Live health of every KPI with expected ranges learned from history.</p>
+        </div>
+        <div class="banner" id="active-banner" hidden></div>
+        <div class="cards" id="cards" aria-busy="true"></div>
+        <div class="grid-2">
+          <section class="panel" aria-labelledby="h-active">
+            <div class="panel-head"><h2 id="h-active">Active incidents</h2><a href="#/incidents" class="link">All incidents →</a></div>
+            <div id="active-list"></div>
+          </section>
+          <section class="panel" aria-labelledby="h-feed">
+            <div class="panel-head"><h2 id="h-feed">Recent anomalies</h2></div>
+            <ol class="feed" id="feed" aria-live="off"></ol>
+          </section>
+        </div>
+      </section>
 
-function drawChart(svg, k, hoverEl) {
-  const W = svg.clientWidth || 340, H = 130, P = 4;
-  const pts = k.points;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  if (pts.length < 2) { svg.innerHTML = ""; return; }
-  let lo = Infinity, hi = -Infinity;
-  for (const p of pts) for (const v of [p.v, p.lo, p.hi]) if (ok(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  if (!isFinite(lo)) { svg.innerHTML = ""; return; }
-  if (hi === lo) { hi += 1; lo -= 1; }
-  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
-  // Right-align: the newest point is always at the right edge.
-  const x = (i) => P + ((MAX_POINTS - pts.length + i) / (MAX_POINTS - 1)) * (W - 2 * P);
-  const y = (v) => H - P - ((v - lo) / (hi - lo)) * (H - 2 * P);
-  const line = (key) => {
-    let d = "", pen = false;
-    pts.forEach((p, i) => { if (ok(p[key])) { d += (pen ? "L" : "M") + x(i).toFixed(1) + "," + y(p[key]).toFixed(1); pen = true; } else pen = false; });
-    return d;
-  };
-  let band = "", top = [], bot = [];
-  const flush = () => { if (top.length > 1) band += "M" + top.join("L") + "L" + bot.reverse().join("L") + "Z"; top = []; bot = []; };
-  pts.forEach((p, i) => { if (ok(p.lo) && ok(p.hi)) { top.push(x(i).toFixed(1) + "," + y(p.hi).toFixed(1)); bot.push(x(i).toFixed(1) + "," + y(p.lo).toFixed(1)); } else flush(); });
-  flush();
-  const dots = pts.map((p, i) => p.a && ok(p.v) ? `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.2" fill="var(--red)" stroke="var(--panel)" stroke-width="1.2"/>` : "").join("");
-  svg.innerHTML = `
-    <path d="${band}" fill="var(--band)"/>
-    <path d="${line("e")}" fill="none" stroke="var(--exp)" stroke-width="1.2" stroke-dasharray="4 3"/>
-    <path d="${line("v")}" fill="none" stroke="var(--blue)" stroke-width="1.7" stroke-linejoin="round"/>
-    ${dots}<line class="cursor" y1="0" y2="${H}" stroke="var(--faint)" stroke-width="1" visibility="hidden"/>`;
-  const cursor = svg.querySelector(".cursor");
-  svg.onmousemove = (ev) => {
-    const r = svg.getBoundingClientRect();
-    const px = (ev.clientX - r.left) / r.width * W;
-    let best = 0, bd = Infinity;
-    pts.forEach((_, i) => { const d = Math.abs(x(i) - px); if (d < bd) { bd = d; best = i; } });
-    const p = pts[best];
-    cursor.setAttribute("x1", x(best)); cursor.setAttribute("x2", x(best)); cursor.setAttribute("visibility", "visible");
-    hoverEl.textContent = `${hhmm(p.t)} · ${fmt(p.v, k.unit)} (expected ${fmt(p.e, k.unit)})${p.a ? " · anomaly" : ""}`;
-  };
-  svg.onmouseleave = () => { cursor.setAttribute("visibility", "hidden"); hoverEl.textContent = ""; };
-}
+      <!-- Incidents -->
+      <section class="view" data-view="incidents" aria-labelledby="h-incidents" hidden>
+        <div class="view-head">
+          <h1 id="h-incidents">Incidents</h1>
+          <p class="sub">Anomalies grouped over time with their root cause. Select a row for details.</p>
+        </div>
+        <div class="toolbar">
+          <label class="field"><span class="sr-only">Filter incidents</span>
+            <input type="search" id="inc-q" placeholder="Filter by KPI, cause or ID…" autocomplete="off"></label>
+          <label class="field"><span class="lbl">Status</span>
+            <select id="inc-status"><option value="">All</option><option value="active" selected>Active</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select></label>
+          <label class="field"><span class="lbl">Severity</span>
+            <select id="inc-sev"><option value="">Any</option><option value="minor">Minor+</option><option value="major">Major+</option><option value="critical">Critical</option></select></label>
+          <span class="stat" id="inc-count"></span>
+        </div>
+        <div class="table-wrap panel flush">
+          <table class="table" id="inc-table">
+            <caption class="sr-only">Incidents, sortable by column</caption>
+            <thead><tr>
+              <th scope="col" data-sort="severity" aria-sort="none"><button>Severity</button></th>
+              <th scope="col" data-sort="id" aria-sort="none"><button>ID</button></th>
+              <th scope="col" data-sort="kpi" aria-sort="none"><button>KPI</button></th>
+              <th scope="col" data-sort="top_cause" aria-sort="none"><button>Root cause</button></th>
+              <th scope="col" data-sort="start" aria-sort="descending"><button>Started</button></th>
+              <th scope="col" data-sort="duration" aria-sort="none"><button>Duration</button></th>
+              <th scope="col" data-sort="impact" aria-sort="none" class="num"><button>Impact</button></th>
+              <th scope="col" data-sort="status" aria-sort="none"><button>Status</button></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
 
-// ---------------------------------------------------------------- incidents
-function sortedIncidents() {
-  return [...state.incidents.values()]
-    .filter((i) => i.status !== "dismissed")
-    .sort((a, b) => (a.status === "open") !== (b.status === "open") ? (a.status === "open" ? -1 : 1)
-      : new Date(b.start) - new Date(a.start) || b.id.localeCompare(a.id));
-}
+      <!-- KPIs -->
+      <section class="view" data-view="kpis" aria-labelledby="h-kpis" hidden>
+        <div class="view-head">
+          <h1 id="h-kpis">KPIs</h1>
+          <p class="sub">Drag across a chart to zoom, double-click or press Escape to reset. Shaded areas are incidents.</p>
+        </div>
+        <div class="chips" id="kpi-chips" role="tablist" aria-label="KPI"></div>
+        <div id="kpi-detail"></div>
+      </section>
 
-function renderIncidents() {
-  const list = sortedIncidents();
-  $("nopen").textContent = list.filter((i) => i.status === "open").length;
-  const el = $("incidents");
-  if (!list.length) { el.innerHTML = '<div class="empty">No incidents. All KPIs are within their expected range.</div>'; return; }
-  el.innerHTML = list.map((i) => {
-    const imp = ok(i.impact) && i.impact_measure
-      ? `<span class="impact ${i.impact < 0 ? "neg" : "pos"}">${money(i.impact)}</span> ${esc(i.impact_measure)}` : "";
-    const causes = (i.causes || []).slice(0, 2).map((c) => `
-      <div class="cause"><div class="cause-dim">${esc(c.dimension)} · ${(c.explanatory_power * 100).toFixed(0)}% explained</div>
-        ${c.contributors.map((v) => {
-          const pct = Math.max(0, Math.min(100, v.explanatory_power * 100));
-          return `<div class="bar"><div class="bar-label" title="${esc(v.value)}">${esc(v.value)}</div>
-            <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(0)}%"></div></div>
-            <div class="bar-pct">${pct.toFixed(0)}%</div></div>`;
-        }).join("")}</div>`).join("");
-    return `<div class="inc ${i.status}">
-      <div class="inc-top"><span class="pill ${i.status}">${i.status}</span><span class="pill ${i.severity}">${i.severity}</span>
-        <span class="inc-id">${esc(i.id)}</span></div>
-      <div class="inc-title">${esc(i.kpi.replace(/_/g, " "))} ${esc(i.direction)}</div>
-      <div class="inc-meta">${hhmm(i.start)}–${hhmm(i.end)} UTC · ${i.buckets} bucket${i.buckets === 1 ? "" : "s"} · peak z ${ok(i.peak_score) ? i.peak_score.toFixed(1) : "–"}</div>
-      <div class="inc-meta">${imp}${imp ? " · " : ""}cause: ${esc(i.top_cause || "–")}</div>
-      ${causes}</div>`;
-  }).join("");
-}
+      <!-- Settings -->
+      <section class="view" data-view="settings" aria-labelledby="h-settings" hidden>
+        <div class="view-head"><h1 id="h-settings">Settings</h1></div>
+        <div class="grid-2">
+          <section class="panel" aria-labelledby="h-access">
+            <h2 id="h-access">Access</h2>
+            <form id="key-form" class="stack">
+              <label class="field col"><span class="lbl">API key</span>
+                <input type="password" id="api-key" autocomplete="off" placeholder="Only needed if the server sets one"></label>
+              <label class="field col"><span class="lbl">Your name (for acknowledgements and notes)</span>
+                <input type="text" id="who" autocomplete="name" placeholder="e.g. on-call"></label>
+              <div><button class="btn primary" type="submit">Save</button></div>
+            </form>
+            <h2>Appearance</h2>
+            <div class="segmented" role="radiogroup" aria-label="Theme" id="theme-choice">
+              <button role="radio" data-theme="system">System</button>
+              <button role="radio" data-theme="light">Light</button>
+              <button role="radio" data-theme="dark">Dark</button>
+            </div>
+          </section>
+          <section class="panel" aria-labelledby="h-cal">
+            <h2 id="h-cal">Feedback calibration</h2>
+            <p class="sub">Marking incidents as false positives raises that KPI's threshold by 10%; true positives lower it by 3% (bounded 0.8×–2×).</p>
+            <div id="calibration"></div>
+            <h2>Endpoints</h2>
+            <ul class="links">
+              <li><a href="/api/openapi.json" target="_blank" rel="noopener">OpenAPI document</a></li>
+              <li><a href="/metrics" target="_blank" rel="noopener">Prometheus metrics</a></li>
+              <li><a href="/readyz" target="_blank" rel="noopener">Readiness</a></li>
+            </ul>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
 
-// ---------------------------------------------------------------- data flow
-async function load() {
-  const [kpis, incidents, anomalies] = await Promise.all([
-    fetch("/api/kpis?points=" + MAX_POINTS).then((r) => r.json()),
-    fetch("/api/incidents").then((r) => r.json()),
-    fetch("/api/anomalies?limit=500").then((r) => r.json()),
-  ]);
-  state.kpis = kpis;
-  state.incidents = new Map(incidents.map((i) => [i.id, i]));
-  state.anomalies = anomalies.length;
-  $("nanom").textContent = state.anomalies;
-  const lastPt = kpis.flatMap((k) => k.points).pop();
-  if (lastPt) $("last").textContent = hhmm(lastPt.t);
-  renderGrid(); renderIncidents();
-}
+<!-- Incident drawer -->
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dr-title" hidden tabindex="-1">
+  <div class="drawer-head">
+    <div>
+      <p class="eyebrow" id="dr-id"></p>
+      <h2 id="dr-title"></h2>
+    </div>
+    <button class="btn icon" id="dr-close" title="Close (Esc)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr-only">Close</span></button>
+  </div>
+  <div class="drawer-body" id="dr-body"></div>
+  <div class="drawer-foot">
+    <button class="btn primary" id="dr-ack">Acknowledge</button>
+    <button class="btn" id="dr-tp">Confirm true positive</button>
+    <button class="btn danger" id="dr-fp">False positive</button>
+  </div>
+</aside>
 
-function onBucket(br) {
-  for (const k of state.kpis) {
-    const p = br.points && br.points[k.name];
-    if (!p) continue;
-    k.points.push(p);
-    if (k.points.length > MAX_POINTS) k.points.splice(0, k.points.length - MAX_POINTS);
-  }
-  for (const inc of br.incidents || []) state.incidents.set(inc.id, inc);
-  state.anomalies += (br.anomalies || []).length;
-  $("nanom").textContent = state.anomalies;
-  if (br.points && Object.keys(br.points).length) $("last").textContent = hhmm(br.start);
-  state.kpis.forEach(renderCard);
-  renderIncidents();
-}
+<!-- Command palette -->
+<div class="palette-scrim" id="palette" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <input id="pal-input" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" placeholder="Jump to a KPI, incident or command…" autocomplete="off">
+    <ul id="pal-list" role="listbox"></ul>
+    <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> navigate <kbd>Enter</kbd> open <kbd>Esc</kbd> close</p>
+  </div>
+</div>
 
-function connect() {
-  const es = new EventSource("/api/stream");
-  es.onopen = () => { $("dot").className = "dot live"; $("conn").textContent = "live"; };
-  es.onerror = () => { $("dot").className = "dot down"; $("conn").textContent = "reconnecting…"; };
-  es.addEventListener("bucket", (e) => onBucket(JSON.parse(e.data)));
-}
+<div class="tooltip" id="tooltip" role="presentation" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-let resizeTimer;
-window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state.kpis.forEach(renderCard), 100); });
-load().catch((e) => { $("conn").textContent = "error: " + e.message; }).finally(connect);
-</script>
+<script src="/assets/app.js" defer></script>
 </body>
 </html>
