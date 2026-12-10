@@ -291,3 +291,32 @@ func TestEngineCommands(t *testing.T) {
 		t.Fatal("still ready after Run returned")
 	}
 }
+
+func TestBreakdown(t *testing.T) {
+	p, _ := NewPipeline(DefaultConfig())
+	if _, err := p.Breakdown("orders", "device"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("breakdown before data: %v", err)
+	}
+	for m := 0; m < 30; m++ {
+		p.process(gridWindow(m, nil))
+	}
+	p.process(gridWindow(30, func(d, _ string) bool { return d == "android" }))
+	b, err := p.Breakdown("conversion_rate", "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Segments) != 3 || b.Segments[0].Value != "android" || float64(b.Segments[0].Delta) > -0.99 {
+		t.Fatalf("breakdown = %+v", b.Segments)
+	}
+	if strings.Join(b.Dimensions, ",") != "device,region" || math.Abs(b.Segments[0].Share-1.0/3) > 1e-9 {
+		t.Fatalf("dimensions = %v share = %v", b.Dimensions, b.Segments[0].Share)
+	}
+	if d, _ := p.Breakdown("orders", ""); d.Dimension != "device" {
+		t.Fatalf("default dimension = %q", d.Dimension)
+	}
+	for _, bad := range [][2]string{{"nope", "device"}, {"orders", "planet"}} {
+		if _, err := p.Breakdown(bad[0], bad[1]); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("Breakdown(%v) err = %v", bad, err)
+		}
+	}
+}

@@ -84,7 +84,8 @@ type Analyzer struct {
 	segs     map[string]map[string]*baseline // dimension → value → baseline
 	cross    map[stream.CrossKey]*baseline   // two-dimensional cells for drill-down
 	seq      int
-	hold     int // consecutive buckets with anomalies
+	hold     int            // consecutive buckets with anomalies
+	snap     *breakdownSnap // segments of the last window, for the API
 }
 
 // NewAnalyzer validates cfg and builds one ensemble per KPI.
@@ -259,6 +260,8 @@ func (a *Analyzer) Process(w *stream.Window) BucketResult {
 			an.Causes = causes
 		})
 	}
+
+	a.snap = a.snapshotBreakdown(w)
 
 	// 3. Learn: only from normal buckets, unless anomalies have lasted so
 	// long that they are the new normal.

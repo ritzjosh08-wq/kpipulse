@@ -273,6 +273,7 @@ type Pipeline struct {
 	analyzer  *Analyzer
 	incidents *IncidentTracker
 	lastEnd   time.Time
+	breakdown atomic.Pointer[breakdownSnap]
 }
 
 // NewPipeline builds a pipeline with an in-memory store and no alerting.
@@ -430,6 +431,7 @@ func (p *Pipeline) process(w *stream.Window) {
 	defer p.windower.Recycle(w) // the analyzer keeps no references to w
 	began := time.Now()
 	br := p.analyzer.Process(w)
+	p.breakdown.Store(p.analyzer.snap)
 	var events []IncidentEvent
 	br.Incidents, events = p.incidents.Observe(w.End, br.Anomalies)
 	p.lastEnd = w.End
