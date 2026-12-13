@@ -150,16 +150,23 @@ const (
 
 var severityNames = map[Severity]string{SeverityInfo: "info", SeverityWarning: "warning", SeverityCritical: "critical"}
 
-// String returns the lower-case name of s.
+// String returns the lower-case name of s; the zero value is "none".
 func (s Severity) String() string {
+	if s == 0 {
+		return "none"
+	}
 	if n, ok := severityNames[s]; ok {
 		return n
 	}
 	return "unknown"
 }
 
-// ParseSeverity parses "info", "warning" or "critical".
+// ParseSeverity parses "info", "warning" or "critical"; "none" and "" give
+// the zero value.
 func ParseSeverity(s string) (Severity, error) {
+	if s == "" || strings.EqualFold(s, "none") {
+		return 0, nil
+	}
 	for k, v := range severityNames {
 		if strings.EqualFold(v, s) {
 			return k, nil

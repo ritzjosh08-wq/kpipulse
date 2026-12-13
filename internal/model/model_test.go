@@ -86,6 +86,7 @@ func TestSeverity(t *testing.T) {
 		{"WARNING", SeverityWarning, false},
 		{"critical", SeverityCritical, false},
 		{"fatal", 0, true},
+		{"none", 0, false},
 	}
 	for _, tt := range tests {
 		var s Severity
