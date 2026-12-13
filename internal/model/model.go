@@ -1,207 +1,300 @@
-// Package model holds the domain types shared by the engine, the store,
-// alerting and the API: points, anomalies, bucket results and incidents.
-// Keeping them here breaks what would otherwise be an import cycle between
-// the engine (which produces them) and the store (which persists them).
+// Package model holds the domain types shared by every stage of the
+// pipeline: raw points, regular series, anomalies, incidents and
+// root-cause reports. It has no dependencies beyond the standard library
+// and no behaviour beyond validation and small helpers.
 package model
 
 import (
 	"errors"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 	"time"
-
-	"github.com/ritzjosh08-wq/kpipulse/internal/num"
-	"github.com/ritzjosh08-wq/kpipulse/internal/rootcause"
 )
 
-// Point is one analysed bucket of one KPI, as drawn on the dashboard.
+// Limits protect the pipeline from pathological input.
+const (
+	MaxMetricLen = 128
+	MaxDims      = 16
+	MaxDimLen    = 128
+)
+
+// Point is one raw observation of a metric, optionally tagged with
+// dimensions such as region or channel.
 type Point struct {
-	Time     time.Time `json:"t"`
-	Value    num.Float `json:"v"`
-	Expected num.Float `json:"e"`
-	Lower    num.Float `json:"lo"`
-	Upper    num.Float `json:"hi"`
-	Anomaly  bool      `json:"a,omitempty"`
+	Metric string            `json:"metric"`
+	TS     time.Time         `json:"ts"`
+	Value  float64           `json:"value"`
+	Dims   map[string]string `json:"dims,omitempty"`
 }
 
-// Anomaly is one KPI value the detectors agreed was abnormal, with its
-// explanation and business impact.
-type Anomaly struct {
-	ID            string            `json:"id"`
-	KPI           string            `json:"kpi"`
-	Time          time.Time         `json:"time"`
-	Value         num.Float         `json:"value"`
-	Expected      num.Float         `json:"expected"`
-	Score         num.Float         `json:"score"`
-	RobustScore   num.Float         `json:"robust_score"`
-	Confidence    float64           `json:"confidence"`
-	Severity      string            `json:"severity"`
-	Direction     string            `json:"direction"` // spike | drop
-	Votes         int               `json:"votes"`
-	Causes        []rootcause.Cause `json:"causes"`
-	Impact        num.Float         `json:"impact"` // actual − expected of ImpactMeasure
-	ImpactMeasure string            `json:"impact_measure,omitempty"`
-	IncidentID    string            `json:"incident_id,omitempty"`
-}
-
-// BucketResult is everything learned from one closed window. It is what
-// the pipeline stores and streams to dashboards.
-type BucketResult struct {
-	Start     time.Time        `json:"start"`
-	End       time.Time        `json:"end"`
-	Rows      float64          `json:"rows"`
-	Points    map[string]Point `json:"points"`
-	Anomalies []Anomaly        `json:"anomalies"`
-	Incidents []Incident       `json:"incidents,omitempty"` // incidents changed by this bucket
-}
-
-// KPIInfo describes a KPI for API clients.
-type KPIInfo struct {
-	Name          string   `json:"name"`
-	Expr          string   `json:"expr"`
-	Description   string   `json:"description,omitempty"`
-	Unit          string   `json:"unit,omitempty"`
-	Format        string   `json:"format"`
-	Owner         string   `json:"owner,omitempty"`
-	Tags          []string `json:"tags,omitempty"`
-	Direction     string   `json:"direction"`
-	ImpactMeasure string   `json:"impact_measure,omitempty"`
-}
-
-// KPISeries is a KPI's definition plus its recent history.
-type KPISeries struct {
-	KPIInfo
-	Points []Point `json:"points"`
-}
-
-// Incident statuses.
-const (
-	// StatusOpen means the incident is ongoing and nobody has taken it.
-	StatusOpen = "open"
-	// StatusAcknowledged means a human is on it; it is still ongoing.
-	StatusAcknowledged = "acknowledged"
-	// StatusResolved means the KPI has been normal for incident_gap buckets.
-	StatusResolved = "resolved"
-	// StatusDismissed means the incident was too short to matter (a blip)
-	// or was marked a false positive.
-	StatusDismissed = "dismissed"
+// Validation errors returned by Point.Validate.
+var (
+	ErrNoMetric    = errors.New("metric is required")
+	ErrNoTimestamp = errors.New("ts is required")
+	ErrBadValue    = errors.New("value must be a finite number")
 )
 
-// Feedback labels for an incident.
-const (
-	// LabelTruePositive confirms the incident was real.
-	LabelTruePositive = "true_positive"
-	// LabelFalsePositive says the incident should not have been raised.
-	LabelFalsePositive = "false_positive"
-)
-
-// ErrInvalidLabel is returned for feedback labels other than the two above.
-var ErrInvalidLabel = errors.New("label must be true_positive or false_positive")
-
-// TimelineEntry is one event in an incident's life.
-type TimelineEntry struct {
-	Time    time.Time `json:"time"`
-	Kind    string    `json:"kind"` // opened, escalated, acknowledged, note, feedback, grouped, resolved, dismissed
-	Message string    `json:"message"`
-}
-
-// Note is a free-text comment by a person.
-type Note struct {
-	Time   time.Time `json:"time"`
-	Author string    `json:"author"`
-	Text   string    `json:"text"`
-}
-
-// Incident groups consecutive anomalies of one KPI into a single event
-// that a human can act on.
-type Incident struct {
-	ID            string            `json:"id"`
-	KPI           string            `json:"kpi"`
-	Status        string            `json:"status"`
-	Start         time.Time         `json:"start"`
-	End           time.Time         `json:"end"`
-	Buckets       int               `json:"buckets"`
-	Direction     string            `json:"direction"`
-	Severity      string            `json:"severity"`
-	PeakScore     num.Float         `json:"peak_score"`
-	Confidence    float64           `json:"confidence"`
-	Impact        num.Float         `json:"impact"` // cumulative over all buckets
-	ImpactMeasure string            `json:"impact_measure,omitempty"`
-	TopCause      string            `json:"top_cause"`
-	CauseKey      string            `json:"cause_key,omitempty"` // drill path, e.g. "device=android/region=eu"
-	Causes        []rootcause.Cause `json:"causes"`
-	GroupID       string            `json:"group_id"` // incidents sharing a root cause share a group
-	AckedBy       string            `json:"acked_by,omitempty"`
-	AckedAt       *time.Time        `json:"acked_at,omitempty"`
-	Label         string            `json:"label,omitempty"`
-	Timeline      []TimelineEntry   `json:"timeline"`
-	Notes         []Note            `json:"notes"`
-}
-
-// Active reports whether the incident is still ongoing.
-func (i *Incident) Active() bool {
-	return i.Status == StatusOpen || i.Status == StatusAcknowledged
-}
-
-// Log appends a timeline entry.
-func (i *Incident) Log(at time.Time, kind, format string, args ...any) {
-	i.Timeline = append(i.Timeline, TimelineEntry{Time: at, Kind: kind, Message: fmt.Sprintf(format, args...)})
-}
-
-// Acknowledge marks the incident as taken by who, with an optional note.
-// Acknowledging twice only adds the note.
-func (i *Incident) Acknowledge(who, note string, at time.Time) {
-	who = orAnonymous(who)
-	if i.AckedAt == nil {
-		t := at
-		i.AckedAt, i.AckedBy = &t, who
-		if i.Status == StatusOpen {
-			i.Status = StatusAcknowledged
+// Validate reports whether p can enter the pipeline.
+func (p Point) Validate() error {
+	switch {
+	case p.Metric == "":
+		return ErrNoMetric
+	case len(p.Metric) > MaxMetricLen:
+		return fmt.Errorf("metric longer than %d bytes", MaxMetricLen)
+	case p.TS.IsZero():
+		return ErrNoTimestamp
+	case math.IsNaN(p.Value) || math.IsInf(p.Value, 0):
+		return ErrBadValue
+	case len(p.Dims) > MaxDims:
+		return fmt.Errorf("more than %d dimensions", MaxDims)
+	}
+	for k, v := range p.Dims {
+		if k == "" || len(k) > MaxDimLen || len(v) > MaxDimLen {
+			return fmt.Errorf("dimension %q=%q: empty name or longer than %d bytes", k, v, MaxDimLen)
 		}
-		i.Log(at, "acknowledged", "Acknowledged by %s", who)
-	}
-	i.AddNote(who, note, at)
-}
-
-// AddNote attaches a comment; empty text is ignored.
-func (i *Incident) AddNote(who, text string, at time.Time) {
-	if text = strings.TrimSpace(text); text == "" {
-		return
-	}
-	i.Notes = append(i.Notes, Note{Time: at, Author: orAnonymous(who), Text: text})
-	i.Log(at, "note", "%s: %s", orAnonymous(who), text)
-}
-
-// SetLabel records analyst feedback. A false positive dismisses the
-// incident if it is still active.
-func (i *Incident) SetLabel(label, who string, at time.Time) error {
-	if label != LabelTruePositive && label != LabelFalsePositive {
-		return ErrInvalidLabel
-	}
-	i.Label = label
-	i.Log(at, "feedback", "Marked %s by %s", strings.ReplaceAll(label, "_", " "), orAnonymous(who))
-	if label == LabelFalsePositive && i.Active() {
-		i.Status = StatusDismissed
 	}
 	return nil
 }
 
-func orAnonymous(who string) string {
-	if who = strings.TrimSpace(who); who == "" {
-		return "anonymous"
-	}
-	return who
+// Dimension is one name=value pair, e.g. region=eu.
+type Dimension struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
-// SeverityRank orders severities: minor=1, major=2, critical=3.
-func SeverityRank(s string) int {
-	switch s {
-	case "minor":
-		return 1
-	case "major":
-		return 2
-	case "critical":
-		return 3
+// String renders the dimension as name=value.
+func (d Dimension) String() string { return d.Name + "=" + d.Value }
+
+// SegmentKey is a canonical, sorted "a=1,b=2" encoding of a dimension set,
+// usable as a map key. The empty key is the whole metric.
+func SegmentKey(dims map[string]string) string {
+	if len(dims) == 0 {
+		return ""
 	}
-	return 0
+	keys := make([]string, 0, len(dims))
+	for k := range dims {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(dims[k])
+	}
+	return b.String()
+}
+
+// ParseSegmentKey is the inverse of SegmentKey.
+func ParseSegmentKey(key string) []Dimension {
+	if key == "" {
+		return nil
+	}
+	parts := strings.Split(key, ",")
+	out := make([]Dimension, 0, len(parts))
+	for _, p := range parts {
+		name, value, _ := strings.Cut(p, "=")
+		out = append(out, Dimension{Name: name, Value: value})
+	}
+	return out
+}
+
+// SeriesPoint is one regular bucket of a series together with the
+// detector's view of it. Expected and the band are NaN while detectors
+// are warming up; they marshal as null.
+type SeriesPoint struct {
+	TS       time.Time `json:"ts"`
+	Value    Num       `json:"value"`
+	Count    int64     `json:"count"`
+	Expected Num       `json:"expected"`
+	Lower    Num       `json:"lower"`
+	Upper    Num       `json:"upper"`
+	Anomaly  bool      `json:"anomaly,omitempty"`
+}
+
+// Series is a metric as a regular, bucketed time series.
+type Series struct {
+	Metric string        `json:"metric"`
+	Step   Duration      `json:"step"`
+	Points []SeriesPoint `json:"points"`
+}
+
+// Severity grades an anomaly or incident.
+type Severity int
+
+// Severity levels, in increasing order.
+const (
+	SeverityInfo Severity = iota + 1
+	SeverityWarning
+	SeverityCritical
+)
+
+var severityNames = map[Severity]string{SeverityInfo: "info", SeverityWarning: "warning", SeverityCritical: "critical"}
+
+// String returns the lower-case name of s.
+func (s Severity) String() string {
+	if n, ok := severityNames[s]; ok {
+		return n
+	}
+	return "unknown"
+}
+
+// ParseSeverity parses "info", "warning" or "critical".
+func ParseSeverity(s string) (Severity, error) {
+	for k, v := range severityNames {
+		if strings.EqualFold(v, s) {
+			return k, nil
+		}
+	}
+	return 0, fmt.Errorf("unknown severity %q (want info, warning or critical)", s)
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s Severity) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *Severity) UnmarshalText(b []byte) error {
+	v, err := ParseSeverity(string(b))
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
+
+// Anomaly is one bucket of one metric that detectors judged abnormal.
+type Anomaly struct {
+	ID       string    `json:"id"`
+	Metric   string    `json:"metric"`
+	TS       time.Time `json:"ts"`
+	Value    float64   `json:"value"`
+	Expected float64   `json:"expected"`
+	Lower    float64   `json:"lower"`
+	Upper    float64   `json:"upper"`
+	Score    float64   `json:"score"`    // signed; negative is a drop
+	Detector string    `json:"detector"` // detector, or "a+b" for an ensemble vote
+	Severity Severity  `json:"severity"`
+	// IncidentID is set once the anomaly joins an incident.
+	IncidentID string `json:"incident_id,omitempty"`
+}
+
+// Direction is "spike" for a positive score and "drop" otherwise.
+func (a Anomaly) Direction() string {
+	if a.Score >= 0 {
+		return "spike"
+	}
+	return "drop"
+}
+
+// IncidentState is the lifecycle state of an incident.
+type IncidentState string
+
+// Incident states: open -> acknowledged -> resolved.
+const (
+	StateOpen         IncidentState = "open"
+	StateAcknowledged IncidentState = "acknowledged"
+	StateResolved     IncidentState = "resolved"
+)
+
+// TimelineEntry is one event in an incident's history.
+type TimelineEntry struct {
+	TS      time.Time `json:"ts"`
+	Kind    string    `json:"kind"` // opened, anomaly, escalated, acknowledged, resolved, alert
+	Message string    `json:"message"`
+}
+
+// Incident groups anomalies that overlap in time, possibly across several
+// metrics, into one problem with a lifecycle.
+type Incident struct {
+	ID          string           `json:"id"`
+	State       IncidentState    `json:"state"`
+	Severity    Severity         `json:"severity"`
+	Fingerprint string           `json:"fingerprint"` // metric + detector + top segment of the first anomaly
+	Start       time.Time        `json:"start"`
+	End         time.Time        `json:"end"` // last anomalous bucket
+	Metrics     []string         `json:"metrics"`
+	Anomalies   []Anomaly        `json:"anomalies"`
+	RootCause   *RootCauseReport `json:"root_cause,omitempty"`
+	AckedBy     string           `json:"acked_by,omitempty"`
+	Timeline    []TimelineEntry  `json:"timeline"`
+}
+
+// HasMetric reports whether metric is part of the incident.
+func (in *Incident) HasMetric(metric string) bool {
+	for _, m := range in.Metrics {
+		if m == metric {
+			return true
+		}
+	}
+	return false
+}
+
+// Active reports whether the incident is still open or acknowledged.
+func (in *Incident) Active() bool { return in.State != StateResolved }
+
+// Segment is one dimension slice in a root-cause report.
+type Segment struct {
+	Path         []Dimension `json:"path"` // e.g. [region=eu, channel=mobile]
+	Actual       float64     `json:"actual"`
+	Expected     float64     `json:"expected"`
+	Delta        float64     `json:"delta"`        // actual − expected
+	Contribution float64     `json:"contribution"` // share of the total delta
+	Surprise     float64     `json:"surprise"`     // JS-divergence term of this segment
+	Children     []Segment   `json:"children,omitempty"`
+}
+
+// Label renders the segment path as "region=eu / channel=mobile".
+func (s Segment) Label() string {
+	parts := make([]string, len(s.Path))
+	for i, d := range s.Path {
+		parts[i] = d.String()
+	}
+	return strings.Join(parts, " / ")
+}
+
+// DimensionBreakdown ranks the segments of one dimension.
+type DimensionBreakdown struct {
+	Dimension string    `json:"dimension"`
+	Surprise  float64   `json:"surprise"` // JS divergence of expected vs actual shares
+	Segments  []Segment `json:"segments"` // by |contribution| descending
+}
+
+// Correlation describes how a related metric moved with the anomalous one.
+type Correlation struct {
+	Metric string  `json:"metric"`
+	R      float64 `json:"r"`   // Pearson r of first differences at the best lag
+	Lag    int     `json:"lag"` // buckets; positive: Metric leads the anomalous metric
+	R0     float64 `json:"r0"`  // r at lag 0
+	Text   string  `json:"text"`
+}
+
+// RootCauseReport explains an anomaly.
+type RootCauseReport struct {
+	Metric       string               `json:"metric"`
+	TS           time.Time            `json:"ts"`
+	Actual       float64              `json:"actual"`
+	Expected     float64              `json:"expected"`
+	Delta        float64              `json:"delta"`
+	Dimensions   []DimensionBreakdown `json:"dimensions"`   // ranked by surprise
+	TopPath      []Dimension          `json:"top_path"`     // drill-down path of the top segment
+	Correlations []Correlation        `json:"correlations"` // ranked by |r|
+	Summary      string               `json:"summary"`
+	Explanations []string             `json:"explanations"`
+}
+
+// TopSegment renders the drill path, e.g. "region=eu/channel=mobile".
+func (r *RootCauseReport) TopSegment() string {
+	if r == nil {
+		return ""
+	}
+	parts := make([]string, len(r.TopPath))
+	for i, d := range r.TopPath {
+		parts[i] = d.String()
+	}
+	return strings.Join(parts, "/")
 }
