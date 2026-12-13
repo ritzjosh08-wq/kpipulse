@@ -1,0 +1,43 @@
+# The demo: kpipulse plus kpigen streaming two days of history and then
+# live traffic with a payment gateway outage in region=EU, channel=mobile.
+#
+#   docker compose -f deploy/docker-compose.yml up --build
+#   open http://localhost:8080
+#
+# Time is compressed 30x: the outage starts about 20 s after the backfill
+# and lasts 25 simulated minutes (~50 s).
+name: kpipulse
+
+services:
+  kpipulse:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: kpipulse:latest
+    ports:
+      - "8080:8080"
+    environment:
+      KPIPULSE_AUTH_TOKEN: ${KPIPULSE_AUTH_TOKEN:-}
+    volumes:
+      - kpipulse-data:/data
+    restart: unless-stopped
+
+  kpigen:
+    image: kpipulse:latest
+    depends_on:
+      - kpipulse # kpigen itself waits for /readyz
+    entrypoint: ["/usr/local/bin/kpigen"]
+    command:
+      - -mode=live
+      - -target=http://kpipulse:8080
+      - -scenario=payment-outage
+      - -backfill=48h
+      - -speed=30
+      - -incident-at=10m
+      - -incident-for=25m
+    environment:
+      KPIPULSE_AUTH_TOKEN: ${KPIPULSE_AUTH_TOKEN:-}
+    restart: "no"
+
+volumes:
+  kpipulse-data:

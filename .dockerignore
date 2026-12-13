@@ -1,4 +1,10 @@
-bin
-*.ndjson
-report.md
 .git
+.github
+.claude
+bin
+data
+docs
+*.ndjson
+*.out
+*.test
+report.*

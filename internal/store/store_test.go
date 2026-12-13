@@ -414,3 +414,21 @@ func BenchmarkWALAppend(b *testing.B) {
 	}
 	w.Close()
 }
+
+func TestSeriesOfDescribedMetricWithoutData(t *testing.T) {
+	m := NewMemory(10, 10)
+	m.Describe("revenue", "Gross revenue", "$", "sum")
+	tests := []struct {
+		metric string
+		known  bool
+	}{
+		{"revenue", true},
+		{"nope", false},
+	}
+	for _, tt := range tests {
+		s, ok := m.Series(tt.metric, SeriesQuery{})
+		if ok != tt.known || len(s.Points) != 0 || (ok && s.Points == nil) {
+			t.Fatalf("%s: ok=%v points=%v", tt.metric, ok, s.Points)
+		}
+	}
+}

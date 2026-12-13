@@ -3,212 +3,251 @@
 [![ci](https://github.com/ritzjosh08-wq/kpipulse/actions/workflows/ci.yml/badge.svg)](https://github.com/ritzjosh08-wq/kpipulse/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go)
 ![dependencies](https://img.shields.io/badge/dependencies-0-success)
-![coverage](https://img.shields.io/badge/coverage-88.7%25-brightgreen)
+![coverage](https://img.shields.io/badge/coverage-87.9%25-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Real-time KPI anomaly detection and root-cause analysis in one Go binary, using only the standard library.**
+**A real-time KPI anomaly detection and root-cause engine in one Go binary, built on the standard library only.**
 
-KPI Pulse watches business metrics (sessions, orders, revenue, conversion, latency) as events stream in. It learns what "normal" looks like for every minute of the day. When a KPI breaks, it opens an incident and tells you *why* in segment terms. For example: *"checkout latency spiked: **region=eu** explains all of it, and within EU it is **device=ios** and **device=android**."* It ships with a live dashboard, a JSON/SSE API, a write-ahead log, alert routing, and an offline replay tool that produces stakeholder reports.
+KPI Pulse ingests business metrics (revenue, orders, sessions, checkout errors, latency) with arbitrary dimensions. It aggregates them into event-time buckets and scores every bucket with four detectors and a weighted vote. When a KPI breaks, it explains why, in a sentence like this one:
 
-![Overview during an Android payment outage](docs/screenshot-overview.png)
+> revenue dropped 19.7% ($8,600 vs $10,716 expected). **region=EU / channel=mobile** explains 82% of the change: $114 vs $1,838 expected (−93.8%). **checkout_errors** moves with revenue in the same bucket, r = −0.96.
 
-| Incident drawer: drill path, explanatory power, actions | KPI explorer: expected band, anomalies, incident shading |
-|---|---|
-| ![Incident drawer](docs/screenshot-incident.png) | ![KPI chart](docs/screenshot-kpi.jpg) |
+It ships with:
+- a live dashboard
+- a REST and Server-Sent Events API
+- a crash-safe write-ahead log
+- incident management with webhooks
+- Prometheus metrics
+- a load generator that measures detection latency end to end
+
+![Demo: a payment gateway outage in EU/mobile detected and explained live](docs/demo.gif)
+
+<sub>*GIF placeholder: record `make demo` following [docs/DEMO.md](docs/DEMO.md) and save it as `docs/demo.gif`.*</sub>
 
 ```bash
-make demo   # build, then open http://localhost:8080 (simulated traffic with 3 scripted incidents)
+make demo         # Docker: kpipulse + a live payment-outage scenario on http://localhost:8080
+make demo-local   # the same without Docker
 ```
-
-## Features
-
-| Area | What it does |
-|---|---|
-| **KPI formulas** | `100 * sum(orders) / sum(sessions)`. A hand-written lexer and recursive-descent parser with constant folding and position-aware errors. Division by zero gives NaN, and NaN means "no data" everywhere, through to `null` in JSON. |
-| **Event-time windows** | Tumbling windows with a watermark and allowed lateness. Late events are counted, gaps are filled, and windows are recycled through a `sync.Pool`. Windows also hold two-dimensional cells (`region × device`) for drill-down. |
-| **Detection** | A voting ensemble (2 of 3): **Holt-Winters** with daily seasonality, **quickselect MAD**, and **CUSUM**. Includes direction filters, warmup and baseline protection, re-baselining after a sustained shift, and confidence and impact-aware severity. |
-| **Feedback calibration** | Marking an incident a false positive raises that KPI's threshold by 10%; a true positive lowers it by 3%, bounded to 0.8–2×. Calibration is persisted. |
-| **Root cause** | A counterfactual **Adtributor** that works for ratios. It reports explanatory power and JS-divergence surprise, then drills one level into the top segment, gated by normalised lift. |
-| **Incidents** | Lifecycle open → acknowledged → resolved/dismissed, with a timeline, notes and labels. KPIs sharing a root cause are grouped into correlated incidents, and cumulative business impact is tracked. |
-| **Durability** | A JSON-lines WAL with batched fsync, atomic snapshots plus WAL truncation, and crash recovery that tolerates a torn tail. Calibration and active incidents survive restarts. |
-| **Alerting** | Rules on severity, tags, events and quiet hours (critical bypasses quiet hours). Includes 30-minute dedup, a non-blocking dispatcher, and webhooks (JSON or Slack) with exponential backoff and jitter. |
-| **API** | REST, plus **Server-Sent Events with `Last-Event-ID` resume**. Middleware covers request IDs, slog access logs, panic recovery, an API key, per-client token-bucket rate limits, gzip and CORS. A hand-written OpenAPI 3.1 document is tested against the routes. |
-| **Dashboard** | Vanilla JS and SVG with no build step. Light and dark themes, a Ctrl+K palette, drag-to-zoom charts, an incident drawer and live updates. WCAG AA, responsive layout. |
-| **Ops** | Hot-reloaded config, `/healthz` and `/readyz`, Prometheus `/metrics` with latency histograms, pprof (`-debug`), graceful shutdown, and a distroless non-root image. |
-| **Evaluation** | Ground-truth scoring of point precision, recall and F1, incident detection, cause and drill-down, via `kpipulse bench` and CI. |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph In[Ingest]
-      A[POST /api/ingest<br/>NDJSON / JSON] --> Q[(bounded queue<br/>503 on backpressure)]
-      S[simulator] --> Q
+    subgraph sources[Sources]
+      H[POST /api/ingest<br/>NDJSON · JSON array]
+      R[CSV replay]
+      T[TCP / HTTP NDJSON stream]
     end
-    Q --> W[Windower<br/>event time · watermark<br/>1-D slices + 2-D cells]
-    W -->|closed window| AN
-    subgraph AN[Analyzer · single writer]
-      direction TB
-      D[per-KPI ensemble<br/>Holt-Winters · MAD · CUSUM] --> RC[counterfactual Adtributor<br/>+ lift-gated drill-down]
-      CAL[calibrator] -.threshold.-> D
+    sources --> V[validator<br/>parse · validate · intern segment keys<br/>event-time watermark]
+    V -->|FNV-1a metric hash| S1[shard 1] & S2[shard 2] & SN[shard N]
+    subgraph shard[each shard: one goroutine, bounded channel]
+      B[bucketer<br/>per metric × segment] --> E[ensemble<br/>EWMA · RobustZ · Seasonal · CUSUM]
     end
-    AN --> IT[Incident tracker<br/>lifecycle · grouping]
-    IT --> ST[(Store<br/>ring buffers + WAL + snapshots)]
-    IT --> H{{Hub<br/>IDs + replay ring}}
-    IT --> AL[Alert dispatcher<br/>rules · dedup · webhooks]
-    ST --> API[JSON API]
-    H --> SSE[SSE /api/stream<br/>Last-Event-ID resume]
-    API & SSE --> UI[Dashboard]
+    S1 & S2 & SN --> SK[sink<br/>waits for related metrics'<br/>shards to reach the bucket]
+    SK --> RC[root cause<br/>contribution · JS surprise ·<br/>drill-down · lagged correlation]
+    RC --> AM[incident manager<br/>group · dedupe · auto-resolve]
+    AM --> D[async dispatcher<br/>log · webhooks]
+    SK & AM --> ST[(store<br/>ring buffers + WAL + snapshots)]
+    SK & AM --> HUB{{SSE hub<br/>replay ring · Last-Event-ID}}
+    ST & HUB --> API[REST + SSE API]
+    API --> UI[dashboard<br/>vanilla JS + SVG]
 ```
-
-**Concurrency model.** One goroutine owns all mutable analysis state (windower → analyzer → incidents), so that state needs no locks. Commands such as ack or feedback are closures executed on that goroutine via `Engine.Do`. Readers use the `Store` (RWMutex), `Metrics` (atomics), the `Hub` and an `atomic.Pointer` breakdown snapshot. Root-cause work fans out to a bounded worker pool; scoring stays inline below 32 KPIs, because waking goroutines cost more than the work itself (see [performance.md](docs/performance.md)).
 
 | Package | Responsibility |
 |---|---|
-| `internal/expr` | KPI formula language (lexer, parser, evaluator, fuzz test) |
-| `internal/stream` | Events, aggregates, windows, watermark, 2-D cells |
-| `internal/detect` | Holt-Winters, MAD, CUSUM, ensemble, calibrator, severity, accuracy |
-| `internal/rootcause` | Counterfactual Adtributor and drill-down |
-| `internal/engine` | Config + hot reload, analyzer, incidents, pipeline, engine, hub, metrics |
-| `internal/store` | Ring buffers, WAL, snapshots, recovery |
-| `internal/alert` | Rules, dispatcher, webhooks |
-| `internal/api` | HTTP API, middleware, SSE, OpenAPI |
-| `internal/eval` · `internal/sim` | Ground-truth evaluation · seeded traffic with scripted incidents |
-| `web` · `cmd/kpipulse` | Embedded dashboard · CLI and reports |
+| `internal/model` | Points, dimensions, segment keys, anomalies, incidents, root-cause reports |
+| `internal/ingest` | NDJSON/JSON/CSV parsing (fast path plus a fuzzed fallback), sources, the sharded generic `Pipeline[R]` with watermarks |
+| `internal/window` | Ring buffer, rolling stats, sorted window for median/MAD, event-time bucketer |
+| `internal/detect` | EWMA, RobustZ, Seasonal, CUSUM, weighted ensemble, per-shard processor, state export/import |
+| `internal/rootcause` | Segment contributions, Jensen–Shannon surprise, drill-down, lagged cross-correlation |
+| `internal/alert` | Incident manager, alert rules, async dispatcher, webhooks with backoff |
+| `internal/store` | In-memory series, WAL with CRC32C framing, snapshots, crash recovery, retention |
+| `internal/api` | Routes; middleware for request ID, logging, recover, CORS, bearer auth, rate limiting and gzip; SSE hub |
+| `internal/metrics` | Hand-written Prometheus counters, gauges and histograms |
+| `internal/config` | JSON configuration with strict validation |
+| `cmd/kpipulse` · `cmd/kpigen` | The server · the data generator, live demo driver and load tester |
+| `web` | Embedded dashboard |
 
-## Quick start
+## How each detector works
 
-Requires Go 1.22+. There is nothing else to install.
+Every metric has its own detector state, and so does every segment of it; that state lives on the metric's shard. Each detector scores a bucket's value `x` as a z-like number. A detector *votes* when `|score| ≥ 4` and it is warm: it has seen 60 buckets, and the seasonal models also need one full day.
+
+| Detector | Model | Catches | Misses (on purpose) |
+|---|---|---|---|
+| **EWMA** | Updates `mean += α·d` and `var = (1−β)(var + β·d²)`, with `d = x − mean`, α = 0.1 and a slower β = α/4 so the variance is not underestimated. Score `d/σ`. | Sudden spikes and drops on a stable level | Daily cycles (it lags them) |
+| **RobustZ** | Computes `(x − median) / (1.4826·MAD)` over the last 120 buckets, using a sorted window (binary search plus one memmove per update). Falls back to the mean absolute deviation when more than half the window is identical. | Outliers, even right after other outliers. MAD has a 50% breakdown point, so a spike can't inflate the baseline the way it inflates a standard deviation | Seasonality |
+| **Seasonal** | An online STL-style decomposition, `x = trend + seasonal + residual`. Uses 24 hour-of-day and 168 hour-of-week slots, interpolated between slot centres, plus a moving-average trend. Initialised from the first full day, then learns at a rate of α per hour of data. Scores the residual against its exponentially weighted spread. | "Normal for 3 a.m. but not for 8 p.m." and weekend vs weekday patterns | Anything in its first day |
+| **CUSUM** | Accumulates `S⁺ = max(0, S⁺ + z − k)` and `S⁻ = max(0, S⁻ − z − k)` on the deseasonalised z, with k = 0.5 and h = 8. Restarts after an alarm. | Small persistent shifts. A 2.5σ shift is invisible to a 4σ point threshold but crosses h after about 16 buckets | Single spikes |
+
+**Ensemble.** The four detectors take a weighted vote: Seasonal 1.5, EWMA 1, RobustZ 1, CUSUM 0.75. A bucket is anomalous when at least 45% of the *warm* weight votes in the same direction **and** at least two detectors agree.
+- The expected value and band come from the most informed warm detector.
+- Severity (info, warning, critical) grows with the score and with how much of the ensemble agreed.
+- On pure Gaussian noise the ensemble flags **0.0139%** of buckets (12 of 86,400). Each detector on its own is held under 0.5% by a test.
+
+## How root cause is computed
+
+When the ensemble flags a top-level metric, the sink first waits until the shards that own the metric's related metrics have closed the same bucket (at most 2 s). Then four analyses run on that bucket's segment cells:
+
+1. **Contribution.** For each dimension, each segment's share of the total deviation, with "expected" taken from the last 30 normal buckets:
+
+   ```
+   contribution(seg) = (actual_seg − expected_seg) / (actual_total − expected_total)
+   ```
+
+   Average metrics such as latency track sums and counts separately, so the counterfactual is exact.
+2. **Surprise.** The Jensen–Shannon divergence between the expected and the actual share distribution of each dimension. Dimensions are ranked by it, so a small segment with a large relative shift beats a large segment that merely moved with the total.
+3. **Drill-down.** The analysis recurses into the top segment of the top dimension, up to 2 levels deep. A child is added to the path only if it *concentrates* the problem: its normalised lift `(contrib_child/contrib_parent − share_child) / (1 − share_child)` must be at least 0.5. A uniform failure across a parent therefore does not produce a misleading path.
+4. **Correlation.** Pearson correlation between the **residuals** (actual − expected) of each related metric and those of the target, at lags −10 to +10 buckets. A non-zero lag must beat lag 0 by 0.05 to be reported. Residuals are already free of seasonality, and an incident is a *run* of residuals; differencing would reduce it to two noisy spikes.
+
+**Incidents.** Anomalies that overlap an active incident's time span join it, so one outage moving revenue, orders and checkout_errors is one incident. The headline root cause is the most explanatory report seen so far:
+- a dimensional path beats no path
+- correlations add to a report's ranking
+- ties go to the most pronounced change
+
+An incident resolves automatically after 5 quiet buckets.
+
+## Benchmarks
+
+Measured on an Apple M5 Pro (15 cores) with Go 1.27.5, using `make bench` and `make loadtest`.
+
+**End to end** (`kpigen -mode load`). Setup:
+- points are sent over HTTP as NDJSON
+- 20 metrics × 8 segments
+- 1 s buckets with 1 s lateness
+
+Latency runs from the moment a bucket can close (its end plus the lateness) to the moment its scored result arrives on the SSE stream. It covers HTTP, parsing, queues, bucketing, all four detectors, root cause, the store and SSE fan-out.
+
+| Offered load | Accepted | Dropped | Detection latency p50 / p99 |
+|---:|---:|---:|---:|
+| 50k points/s | 49,995/s | 0 | 2.49 ms / 3.01 ms |
+| 400k points/s | 399,946/s | 0 | 2.66 ms / 3.14 ms |
+| 1.5M points/s | 1,499,799/s | 0 | 1.98 ms / 2.25 ms |
+| **2.0M points/s** | **1,999,729/s** | **0** | **2.87 ms / 3.05 ms** |
+| 3.5M points/s (overload) | 2.2M/s | 37% (HTTP 503; the client may resend the tail) | 121 ms / 124 ms |
+
+**Micro-benchmarks** (`go test -bench . -benchmem ./internal/...`):
+
+| Operation | Time | Allocs |
+|---|---:|---:|
+| Ring buffer push | 2.6 ns | 0 |
+| Rolling mean/variance add · bucketer add | 9.8 ns · 8.7 ns | 0 |
+| Sorted window add + MAD | 246 ns | 0 |
+| EWMA · RobustZ · Seasonal · CUSUM update | 24 · 256 · 108 · 119 ns | 0 |
+| Ensemble (all four + vote) | 812 ns | 0 |
+| Shard processor per point | 83 ns | 0 |
+| NDJSON decode per point (fast path) | 221 ns, 479 MB/s | 3.0 |
+| Pipeline submit (validate, intern, route) | 351 ns | 1 |
+| Root-cause analysis (3 dims, drill, 4 correlations) | 9.2 µs | 262 |
+| WAL append (CRC32C, buffered) | 4.0 µs | 1 |
+| Counter inc · histogram observe | 1.5 ns · 6.4 ns | 0 |
+
+The NDJSON fast path parses the canonical shape directly and interns repeated strings per batch. Escapes, unknown keys and duplicate keys fall back to `encoding/json`.
+- Speed: 2.7× faster than `encoding/json` alone (597 → 221 ns per point).
+- Allocations: 57% fewer (6.9 → 3.0 per point).
+- Safety: a differential fuzz test checks that the two paths agree on every input.
+
+## Running it
+
+Requires Go 1.22+ and nothing else.
 
 ```bash
-make demo                      # live dashboard + simulator, state in ./data
-make report                    # 10 h of events → report.md + self-contained report.html
-make eval                      # throughput + precision/recall/F1 over 10 seeds
-docker compose up --build      # same demo in a distroless container
+make run                                                  # kpipulse on :8080, state in ./data
+bin/kpipulse -config my.json -data-dir /var/lib/kpipulse -pprof -auth-token "$TOKEN"
+bin/kpipulse -replay history.csv -speed max               # backfill from CSV: ts,metric,value,dim...
+bin/kpigen -mode csv -out demo.csv -backfill 48h -duration 2h -scenario payment-outage -incident-at 30m
+bin/kpigen -mode live -target http://localhost:8080 -speed 30
+make loadtest RATE=500000
 ```
 
-```text
-kpipulse serve    [-config f] [-addr :8080] [-simulate] [-speed 250ms] [-data ./data] [-debug]
-                  [-alerts alerts.json] [-api-key k | $KPIPULSE_API_KEY] [-rate 50] [-cors origins]
-kpipulse replay   -file events.ndjson [-format text|markdown|json|html] [-config f]
-kpipulse generate -out events.ndjson [-minutes 600] [-seed 42] [-quiet]
-kpipulse bench    [-seeds 5] [-minutes 600] [-json]
-kpipulse version
-```
-
-The simulator runs at 10,000 sessions/min with daily and weekly seasonality. It injects three incidents: an **Android payment outage** (minute 300), **bot traffic on paid** (450) and **EU mobile checkout latency** (520). With `make demo` (100 ms per simulated minute) they appear after 30 s, 45 s and 52 s.
-
-Send your own events:
+Sending points:
 
 ```bash
-curl -X POST localhost:8080/api/ingest -H 'Content-Type: application/x-ndjson' --data-binary @- <<'EOF'
-{"ts":"2026-01-05T12:00:03Z","dims":{"device":"ios","region":"eu"},"measures":{"sessions":120,"orders":4,"revenue":310.5,"checkout_ms":3200}}
-{"ts":"2026-01-05T12:00:04Z","dims":{"device":"android","region":"us"},"measures":{"sessions":95,"orders":3,"revenue":201,"checkout_ms":2250}}
+curl -X POST localhost:8080/api/ingest --data-binary @- <<'EOF'
+{"metric":"revenue","ts":"2026-03-02T12:00:03Z","value":31.5,"dims":{"region":"EU","channel":"mobile"}}
+{"metric":"checkout_errors","ts":1772452803000,"value":1,"dims":{"region":"EU","channel":"mobile"}}
 EOF
 ```
 
-Configuration lives in [`configs/kpis.example.json`](configs/kpis.example.json), and edits are applied live. Alert rules are in [`configs/alerts.example.json`](configs/alerts.example.json); webhook URLs may reference environment variables so secrets stay out of files. A sample self-contained report is in [docs/sample-report.html](docs/sample-report.html).
+`ts` accepts RFC 3339 or unix seconds/milliseconds. The response is `202 {accepted, rejected, dropped, errors}`.
 
-## HTTP API
+Under backpressure the handler stops at the first refused point and returns `503` with `Retry-After`. The dropped points are exactly the tail of the batch, so a client can resend that tail without creating duplicates.
 
-Full contract: [`/api/openapi.json`](internal/api/openapi.json). With `-api-key`, every `/api` route except `openapi.json` and `version`, plus `/metrics`, needs `X-API-Key` (or `?api_key=` for EventSource).
-
-| Method | Path | Description |
+| Method | Path | |
 |---|---|---|
-| `POST` | `/api/ingest` | NDJSON or JSON array, max 16 MB. `202 {accepted, rejected, errors}`. Malformed JSON → `400` naming the **line number**; `413` if too large; `503` + `Retry-After` on backpressure. |
-| `GET` | `/api/kpis?points&from&to` | KPI metadata and points (`v`, `e` expected, `lo`/`hi` band, `a` anomaly). `from`/`to` take RFC 3339 or unix seconds. |
-| `GET` | `/api/kpis/{name}` | One KPI with history. |
-| `GET` | `/api/anomalies?limit&kpi&severity` | Newest first; `severity` is a minimum. |
-| `GET` | `/api/incidents?status` | `active`, `open`, `acknowledged`, `resolved`, `dismissed`. Active incidents first. |
-| `GET` | `/api/incidents/{id}` | Incident with causes, drill path, timeline and notes. |
-| `POST` | `/api/incidents/{id}/ack` | `{by, note}` |
-| `POST` | `/api/incidents/{id}/notes` | `{by, note}` |
-| `POST` | `/api/incidents/{id}/feedback` | `{label: true_positive \| false_positive}`. Tunes that KPI's threshold. |
-| `GET` | `/api/breakdown/{kpi}?dim=` | Latest bucket split by a dimension: actual vs expected, Δ and share per segment. |
-| `GET` | `/api/calibration` | Feedback counts and effective thresholds. |
-| `GET` | `/api/stream` | SSE: `hello`, `bucket`, `incident`, `heartbeat` (15 s), `reset`. Resume with `Last-Event-ID` / `?last_event_id=`. |
-| `GET` | `/metrics` · `/healthz` · `/readyz` | Prometheus metrics · liveness · readiness (engine loop running). |
+| `POST` | `/api/ingest` | NDJSON or JSON array |
+| `GET` | `/api/kpis` · `/api/kpis/{name}` | Metric metadata, latest value, detector states |
+| `GET` | `/api/kpis/{name}/series?from&to&step&detector` | Values with the expected band and anomalies |
+| `GET` | `/api/anomalies?metric&severity&since&limit` | Newest first |
+| `GET` | `/api/incidents?state` · `/api/incidents/{id}` | With root cause, timeline and anomalies |
+| `POST` | `/api/incidents/{id}/ack` · `/api/incidents/{id}/resolve` | |
+| `GET` | `/api/stream` | SSE events `point`, `anomaly`, `incident`, `alert` and `reset`; resume with `Last-Event-ID` |
+| `GET` | `/metrics` · `/healthz` · `/readyz` · `/debug/pprof/` | |
 
-## Root cause: a worked example
+## Observability
 
-From the replay of seed 42 (`make report`). Between 08:40 and 08:55, EU iOS and Android checkouts become 4× slower. `checkout_latency_ms = sum(checkout_ms) / sum(orders)` rises from an expected ~840 ms to ~1,500 ms (peak |z| ≈ 51).
+`/metrics` is hand-written in the Prometheus text format and exports:
+- `kpipulse_points_ingested_total`
+- `kpipulse_points_dropped_total{reason=backpressure|invalid|late|cardinality|bucket_closed}`
+- `kpipulse_anomalies_total{detector}` and `kpipulse_anomalies_by_severity_total`
+- the `kpipulse_pipeline_latency_seconds` histogram (from a bucket's newest point to its detection)
+- queue length, watermark, active incidents, notification results, SSE subscribers and drops
+- `go_goroutines`, heap, process start time and build info
 
-**Step 1: which dimension?** For each dimension, the engine asks a counterfactual question: *if only this segment had behaved as expected, what would the KPI be?* With `A` the actual KPI, `E` the KPI if every segment were normal, and `CF_v` the KPI with only segment `v` restored:
+`-pprof` mounts `net/http/pprof`.
 
-```
-EP_v = (A − CF_v) / (A − E)        explanatory power: share of the deviation that fixing v removes
-```
+## Testing
 
-| region | actual | expected | EP | share of `checkout_ms` (expected → actual) |
-|---|---:|---:|---:|---:|
-| **eu** | 3,072 ms | 837 ms | **1.01** | 30.5% → **63.0%** |
+- `go test -race ./...` passes with **87.9%** statement coverage, and every package has table-driven tests.
+- **End-to-end test.** Seven hours of data with an EU/mobile outage go through 4 shards. The test checks that:
+  - the root-cause path is region=eu / channel=mobile
+  - checkout_errors is correlated
+  - detection lands within 3 buckets, with no false positives
+  - the `/metrics` values are correct
 
-`region=eu` alone explains the whole deviation (EP slightly above 1 means the other regions were marginally *better* than usual). The share shift also gives it a high Jensen-Shannon surprise. `device` also has some explanatory power, but it is spread across devices with little surprise, so `region` ranks first.
+  It then restarts from the WAL and snapshots and checks that series, acks and learned baselines survive.
+- **WAL damage tests** cover torn tails, garbage lengths mid-file, CRC flips and damage in older segments. A torn tail is truncated only when no valid record follows it.
+- **Fuzzing.** `FuzzDecodeNDJSON` checks for panics and consistent line errors. `FuzzFastParse` is differential: the fast path must agree with `encoding/json`.
+- **CI** runs, in order:
+  - a zero-dependency check, gofmt, vet and staticcheck
+  - race tests with coverage on Go 1.22 and stable
+  - fuzz smoke tests
+  - a benchmark smoke run and a 10 s load test
+  - a Docker build
+  - a container demo smoke test that asserts the outage is attributed to `channel=mobile`
 
-**Step 2: drill down.** The engine re-runs the analysis inside `region=eu` using the 2-D cells (`region=eu × device`). A child dimension is only reported if its normalised **lift** `(EP − share) / (1 − share)` is at least 0.5, meaning the problem is *concentrated* in the child rather than spread evenly across it:
+## Design decisions and trade-offs
 
-| within region=eu, device | actual | expected | EP |
-|---|---:|---:|---:|
-| **ios** | 3,532 ms | 835 ms | 0.51 |
-| **android** | 3,373 ms | 840 ms | 0.43 |
+**Why stdlib-only.**
+- *What it covers.* The domain needs HTTP, JSON, hashing, some statistics and concurrency, and Go's standard library has all of them.
+- *What it buys.* Zero dependencies means no supply-chain risk, `go build` is the whole toolchain, and the static binary runs in a distroless container.
+- *What it costs.* Some pieces a library would provide had to be written here: a Prometheus exposition writer (about 350 lines), a rate limiter, a sorted median window and an NDJSON fast path. Each one is small, tested and fitted to this workload (the histograms, for example, allocate nothing).
+- *When it would stop paying.* With a binary protocol (gRPC, Kafka) or a query language, reimplementing stops being cheap.
 
-Result: **`region=eu → device=ios`** (+ android). That is the scripted fault: the mobile apps, not web. When a failure is uniform inside the parent segment (for example Android failing equally in every region), lift stays below 0.5 and no misleading drill path is shown.
+**Why channels per shard.**
+- *Single writer.* Detector state is the hot, mutable part of the system: per metric and segment, updated on every point. Hashing each metric to one shard goroutine gives that state a single writer. The detectors need no locks or atomics, and that is why they run in tens of nanoseconds with zero allocations.
+- *Backpressure.* Bounded channels provide it. When a shard falls behind, `Submit` refuses, the HTTP handler returns `503` for exactly the batch tail, and nothing queues without bound.
+- *Ordering.* Watermarks travel in-band through the same channels, so a shard closes a bucket only after it has seen every earlier point.
+- *The price: cross-metric work.* Root cause needs related metrics that live on other shards, so the sink holds each anomaly (2 s at most) until those shards reach the same bucket.
+- *The alternatives.* A global lock would serialise every update. Per-metric locks would contend on hot metrics and lose ordering.
 
-For the Android outage the same method gives `device=android` with EP 0.85: android's share of orders fell from 40% to 5% while its share of sessions held steady.
+**Why MAD over standard deviation.**
+- *Breakdown point.* A standard deviation has a 0% breakdown point: one outage-sized value inflates σ for the whole window, and the next real anomaly looks normal. MAD has a 50% breakdown point, so the baseline barely moves until half the window is bad.
+- *Effect.* RobustZ keeps firing through a multi-bucket incident instead of going quiet after the first bucket.
+- *Costs.* A median needs an ordered window: 246 ns per update instead of O(1) running sums. MAD also collapses to 0 on mostly-constant data, so the detector falls back to the mean absolute deviation.
+- *Balance.* EWMA keeps a variance, which reacts faster on clean data, and the ensemble benefits from both.
 
-## Performance and accuracy
+**WAL vs database.**
+- *Why a log fits.* Writes are append-only and per bucket, and after startup reads come from memory.
+- *Format.* The WAL frames each record as `[len][crc32c][type][seq][json]`, in daily segments.
+- *Recovery.* Load the latest snapshot, then replay the WAL after its sequence number. Detector baselines are part of the snapshot, so a restart does not need another day of warmup.
+- *What it avoids.* Running and operating a database for what is effectively a durable ring buffer.
+- *What it gives up.* Ad-hoc queries over long history, concurrent writers and replication.
+- *Next step at scale.* Beyond one node, or for months of history, keep the WAL as the ingest log and ship compacted segments to a columnar store (ClickHouse, or Parquet on object storage).
 
-Measured on an Apple M5 Pro, Go 1.27.5. Reproduce with `make bench` and `make eval`. Details and a profiling walkthrough are in [docs/performance.md](docs/performance.md).
-
-| Metric | Result |
-|---|---:|
-| Full pipeline (windows → 6 KPIs → detection → root cause + drill → incidents → store → hub) | **~530k events/s** (1.89 µs/event, 4 allocs) |
-| `kpipulse bench`, simulated days with ground-truth scoring | ~420k events/s |
-| Windower / detector ensemble per point | 988 ns / 499 ns, **0 allocs** |
-| Formula evaluation · root-cause analysis | 25 ns · 1.7 µs |
-| WAL append per bucket (batched fsync) | 684 ns |
-
-| Accuracy (20 seeds × 600 min, 3 scripted incidents each) | Result |
-|---|---:|
-| Incidents detected | **60 / 60**, mean delay 0 min |
-| Correct top root cause / correct drill-down | **60 / 60** / **60 / 60** |
-| Point precision / recall / F1 | 0.983 / 0.974 / **0.978** |
-| False incidents | **0** in 1,200 KPI-hours |
-| Quiet traffic (no incidents, 720 min) | 0.08% anomalous points, 0 incidents |
-
-## Testing and quality
-
-- `go test -race ./...` passes with **88.7%** statement coverage.
-- Tests cover table-driven formulas, watermark edge cases, detector property tests, root-cause unit tests (blame, new segment, uniform failure ⇒ no drill), WAL crash recovery (torn tail and mid-file corruption), alert dedup, retries and quiet hours, and end-to-end ground-truth scenarios.
-- `httptest` covers every route: auth, rate limiting, gzip, CORS, panic recovery, SSE resume/reset, and graceful shutdown with an open stream.
-- The formula parser has a fuzz test.
-- CI runs gofmt, vet, staticcheck, race + coverage on Go 1.22 and stable, a fuzz smoke test, a build with an end-to-end replay and bench, a Docker build, and a container smoke test.
-
-## Design decisions
-
-Each step has an Architecture Decision Record:
-
-1. [KPI formula language](docs/adr/0001-kpi-formula-language.md)
-2. [Event-time windows](docs/adr/0002-event-time-windows.md)
-3. [Voting ensemble and calibration](docs/adr/0003-voting-ensemble-and-calibration.md)
-4. [Counterfactual Adtributor and drill-down](docs/adr/0004-counterfactual-adtributor-drilldown.md)
-5. [Config hot reload and worker pool](docs/adr/0005-config-hot-reload-and-worker-pool.md)
-6. [Incidents, WAL store and alerting](docs/adr/0006-incidents-wal-store-and-alerting.md)
-7. [Ground-truth evaluation](docs/adr/0007-ground-truth-evaluation.md)
-8. [HTTP API, middleware and SSE resume](docs/adr/0008-http-api-middleware-and-sse-resume.md)
-9. [Dependency-free dashboard](docs/adr/0009-dependency-free-dashboard.md)
-10. [CLI, packaging and CI](docs/adr/0010-cli-packaging-and-ci.md)
-
-See also [docs/design.md](docs/design.md) and [docs/interview-notes.md](docs/interview-notes.md).
-
-## What I would do next
-
-- **Horizontal scale:** partition KPIs across instances by consistent hashing, with a shared log (Kafka or NATS) instead of HTTP ingest, and move rate limiting to the edge.
-- **Seasonality beyond one period:** add weekly seasonality via STL-style decomposition, holiday calendars, and per-KPI automatic period detection.
-- **Deeper drill-down:** search more than one level with a budget (e.g. HotSpot/Squeeze-style beam search) and support dimension hierarchies (country → city).
-- **Learning from feedback:** today labels only scale thresholds. The next step is to use them to weight detectors per KPI, or to train a small ranker for causes.
-- **Storage:** replace JSON-lines WAL and snapshots with a columnar segment format plus compaction, and expose PromQL-compatible queries.
-- **Product:** SLO-style alert budgets, on-call integrations (PagerDuty, Opsgenie), shareable incident permalinks with annotations, and multi-tenant auth (OIDC).
+**Smaller choices.**
+- Correlation uses residuals rather than raw values, so a shared daily cycle does not pass for causation.
+- Detectors warm up for 60 buckets before voting, because early variance estimates run low.
+- Buckets close on event time (watermark = max timestamp − lateness), not wall time, so replays and live traffic behave the same.
 
 ## License
 

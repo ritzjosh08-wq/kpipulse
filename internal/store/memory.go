@@ -121,8 +121,10 @@ func (m *Memory) Series(metric string, q SeriesQuery) (model.Series, bool) {
 	m.mu.RLock()
 	r := m.series[metric]
 	if r == nil {
+		// A described metric that has no data yet is known and empty.
+		_, known := m.info[metric]
 		m.mu.RUnlock()
-		return model.Series{}, false
+		return model.Series{Metric: metric, Points: []model.SeriesPoint{}}, known
 	}
 	pts := make([]model.SeriesPoint, 0, r.Len())
 	r.Do(func(p model.SeriesPoint) {

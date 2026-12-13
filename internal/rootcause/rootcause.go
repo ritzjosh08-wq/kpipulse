@@ -6,9 +6,11 @@
 //  2. Surprise: the Jensen–Shannon divergence between the expected and the
 //     actual share distribution of a dimension, so a small segment with a
 //     big relative shift still surfaces. Dimensions are ranked by it.
-//  3. Correlation: Pearson correlation of first differences between the
-//     anomalous metric and related metrics, at lags −N..N, reporting the
-//     best lag ("checkout_errors leads revenue by 3 min, r = −0.87").
+//  3. Correlation: Pearson correlation between the anomalous metric and
+//     related metrics at lags −N..N, reporting the best lag
+//     ("checkout_errors moves with revenue in the same bucket, r = −0.96").
+//     Residuals (actual − expected) are correlated when the caller has
+//     them; raw values are differenced first.
 //
 // It then drills into the top segment of the top dimension and repeats
 // the analysis inside it, up to MaxDepth levels, as long as the child
