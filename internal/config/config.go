@@ -51,6 +51,7 @@ type DetectorConfig struct {
 	Default   []string           `json:"default"`   // detectors for metrics that do not choose
 	Weights   map[string]float64 `json:"weights"`   // ensemble vote weights
 	Quorum    float64            `json:"quorum"`    // share of warm weight that must agree, (0,1]
+	MinVotes  int                `json:"min_votes"` // detectors that must agree (capped at the number warm)
 	Threshold float64            `json:"threshold"` // |score| that makes a detector vote
 	Warmup    int                `json:"warmup"`    // buckets before a detector may vote
 	EWMA      struct {
@@ -133,11 +134,12 @@ func Default() Config {
 	}
 	c.Detectors.Default = []string{DetectorEWMA, DetectorRobustZ, DetectorSeasonal, DetectorCUSUM}
 	c.Detectors.Weights = map[string]float64{DetectorEWMA: 1, DetectorRobustZ: 1, DetectorSeasonal: 1.5, DetectorCUSUM: 0.75}
-	c.Detectors.Quorum = 0.5
+	c.Detectors.Quorum = 0.45
+	c.Detectors.MinVotes = 2
 	c.Detectors.Threshold = 4
 	c.Detectors.Warmup = 30
 	c.Detectors.EWMA.Alpha = 0.1
-	c.Detectors.RobustZ.Window = 60
+	c.Detectors.RobustZ.Window = 120
 	c.Detectors.Seasonal.Alpha = 0.2
 	c.Detectors.Seasonal.Trend = 60
 	c.Detectors.CUSUM.K = 0.5
@@ -247,6 +249,9 @@ func (c *Config) Validate() error {
 	}
 	if d.Quorum <= 0 || d.Quorum > 1 {
 		bad("detectors.quorum", "must be in (0, 1], got %g", d.Quorum)
+	}
+	if d.MinVotes < 1 {
+		bad("detectors.min_votes", "must be at least 1")
 	}
 	if d.Threshold <= 0 {
 		bad("detectors.threshold", "must be positive")

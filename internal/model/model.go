@@ -115,6 +115,20 @@ type SeriesPoint struct {
 	Lower    Num       `json:"lower"`
 	Upper    Num       `json:"upper"`
 	Anomaly  bool      `json:"anomaly,omitempty"`
+	// Detectors holds each detector's own view of this bucket, so the UI
+	// can show one detector's band instead of the ensemble's.
+	Detectors []DetectorView `json:"detectors,omitempty"`
+}
+
+// DetectorView is one detector's evaluation of one bucket.
+type DetectorView struct {
+	Name     string `json:"name"`
+	Expected Num    `json:"expected"`
+	Lower    Num    `json:"lower"`
+	Upper    Num    `json:"upper"`
+	Score    Num    `json:"score"`
+	Fired    bool   `json:"fired,omitempty"`
+	Warm     bool   `json:"warm"`
 }
 
 // Series is a metric as a regular, bucketed time series.

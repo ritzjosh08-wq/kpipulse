@@ -285,3 +285,10 @@ func (b *Bucketer) NextClose() int64 { return b.nextClose }
 
 // SetNextClose restores NextClose from a snapshot.
 func (b *Bucketer) SetNextClose(ts int64) { b.nextClose = ts }
+
+// Stat is a real-valued sum and count, used for averaged or expected
+// segment values where Agg's integral Count does not fit.
+type Stat struct {
+	Sum   float64
+	Count float64
+}

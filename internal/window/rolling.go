@@ -74,6 +74,9 @@ func (r *Rolling) recompute() {
 // Len returns the number of values in the window.
 func (r *Rolling) Len() int { return r.win.Len() }
 
+// Cap returns the window size.
+func (r *Rolling) Cap() int { return r.win.Cap() }
+
 // Full reports whether the window holds n values.
 func (r *Rolling) Full() bool { return r.win.Full() }
 
@@ -141,6 +144,13 @@ func (s *Sorted) Add(x float64) {
 
 // Len returns the number of values.
 func (s *Sorted) Len() int { return len(s.sorted) }
+
+// Values returns the values in sorted order. The slice is owned by s and
+// valid until the next Add.
+func (s *Sorted) Values() []float64 { return s.sorted }
+
+// Ordered appends the values in arrival order, oldest first, to dst.
+func (s *Sorted) Ordered(dst []float64) []float64 { return s.order.AppendTo(dst) }
 
 // Full reports whether the window is full.
 func (s *Sorted) Full() bool { return s.order.Full() }
