@@ -99,7 +99,43 @@ func Analyze(in Input, opt Options) model.RootCauseReport {
 	}
 	rep.Correlations = correlate(in, opt)
 	rep.Summary, rep.Explanations = explain(in, &rep)
+	sanitize(&rep)
 	return rep
+}
+
+// sanitize replaces non-finite numbers (an average segment with no data)
+// with 0 so the report always encodes as JSON. The text was written first
+// and says "n/a" for them.
+func sanitize(r *model.RootCauseReport) {
+	fix := func(f *float64) {
+		if math.IsNaN(*f) || math.IsInf(*f, 0) {
+			*f = 0
+		}
+	}
+	var seg func(s *model.Segment)
+	seg = func(s *model.Segment) {
+		fix(&s.Actual)
+		fix(&s.Expected)
+		fix(&s.Delta)
+		fix(&s.Contribution)
+		fix(&s.Surprise)
+		for i := range s.Children {
+			seg(&s.Children[i])
+		}
+	}
+	fix(&r.Actual)
+	fix(&r.Expected)
+	fix(&r.Delta)
+	for i := range r.Dimensions {
+		fix(&r.Dimensions[i].Surprise)
+		for j := range r.Dimensions[i].Segments {
+			seg(&r.Dimensions[i].Segments[j])
+		}
+	}
+	for i := range r.Correlations {
+		fix(&r.Correlations[i].R)
+		fix(&r.Correlations[i].R0)
+	}
 }
 
 func buildCells(in Input) []*cell {

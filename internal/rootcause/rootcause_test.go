@@ -1,6 +1,7 @@
 package rootcause
 
 import (
+	"encoding/json"
 	"math"
 	"math/rand"
 	"strings"
@@ -138,6 +139,16 @@ func TestAverageMetric(t *testing.T) {
 	seg, _ := findPath(rep.Dimensions, rep.TopPath)
 	if seg.Actual != 2400 || seg.Expected != 800 || math.Abs(seg.Contribution-1) > 1e-9 {
 		t.Fatalf("segment %+v", seg)
+	}
+}
+
+func TestReportAlwaysEncodes(t *testing.T) {
+	in := Input{Metric: "latency_ms", Agg: window.AggAvg, Actual: 900, Expected: 800, Step: time.Minute,
+		Segments: map[string]*window.Agg{"region=eu": {Sum: 900, Count: 1}},
+		Baseline: map[string]window.Stat{"region=eu": {Sum: 800, Count: 1}, "region=us": {Sum: 0, Count: 0}}}
+	rep := Analyze(in, opts())
+	if _, err := json.Marshal(rep); err != nil {
+		t.Fatalf("report does not encode: %v", err)
 	}
 }
 
