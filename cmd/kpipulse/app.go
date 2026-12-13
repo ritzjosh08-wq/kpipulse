@@ -102,6 +102,7 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 	if err := a.recover(snap); err != nil {
 		return nil, err
 	}
+	a.bindMetrics(o.Version)
 	a.Server = api.New(api.Options{
 		Config: cfg, Store: st, Alerts: a.Alerts, Ingest: a.Pipe, Ready: a.Pipe.Ready, Hub: a.Hub,
 		Metrics: a.metricsHandler(), Pprof: o.Pprof, Static: web.FS(), Logger: o.Logger, Version: o.Version,
@@ -190,7 +191,7 @@ type pending struct {
 // until they catch up or MaxWait passes.
 func (a *App) sink(r detect.Result) {
 	if r.Latency > 0 {
-		a.Stats.Latency.Observe(r.Latency)
+		a.Stats.Latency.ObserveDuration(r.Latency)
 	}
 	if err := a.Store.AppendPoint(r.Metric, r.Point); err != nil {
 		a.log.Error("wal: point", "metric", r.Metric, "err", err)
@@ -247,7 +248,7 @@ func (a *App) evaluate(r detect.Result) {
 		a.Alerts.Observe(r.Metric, r.Point.TS, nil, nil)
 		return
 	}
-	a.Stats.CountAnomaly(r.Anomaly.Detector)
+	a.Stats.CountAnomaly(r.Anomaly)
 	rc := a.rootCause(r)
 	window.Release(r.Bucket)
 	a.Alerts.Observe(r.Metric, r.Point.TS, r.Anomaly, rc) // assigns the anomaly and incident IDs
@@ -274,15 +275,16 @@ func (a *App) rootCause(r detect.Result) *model.RootCauseReport {
 	in := rootcause.Input{
 		Metric: r.Metric, Unit: mc.Unit, TS: r.Point.TS, Step: step, Agg: r.Agg,
 		Actual: r.Anomaly.Value, Expected: r.Anomaly.Expected,
-		Baseline: r.Baseline,
-		Target:   a.Store.Values(r.Metric, r.Point.TS, step, n),
+		Baseline:  r.Baseline,
+		Target:    a.Store.Residuals(r.Metric, r.Point.TS, step, n),
+		Residuals: true,
 	}
 	if r.Bucket != nil {
 		in.Segments = r.Bucket.Segs
 	}
 	for _, rel := range mc.Related {
 		if rel != r.Metric {
-			in.Related = append(in.Related, rootcause.History{Metric: rel, Values: a.Store.Values(rel, r.Point.TS, step, n)})
+			in.Related = append(in.Related, rootcause.History{Metric: rel, Values: a.Store.Residuals(rel, r.Point.TS, step, n)})
 		}
 	}
 	rep := rootcause.Analyze(in, rootcause.Options{MaxDepth: a.cfg.RootCause.MaxDepth, MaxSegments: a.cfg.RootCause.MaxSegments, MaxLag: a.cfg.RootCause.MaxLag})

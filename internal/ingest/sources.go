@@ -42,7 +42,7 @@ type IngestResult struct {
 //	202 {accepted, rejected, errors}  all well-formed (invalid points listed)
 //	400 {error: "line N: ..."}         malformed JSON; nothing was queued
 //	413                                body larger than MaxBody
-//	503 + Retry-After                  queue full; "dropped" points were not queued
+//	503 + Retry-After                  queue full; the last "dropped" valid points were not queued
 func Handler(sub Submitter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := http.MaxBytesReader(w, r.Body, MaxBody)
@@ -64,10 +64,13 @@ func Handler(sub Submitter) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		for _, p := range pts {
+		for i, p := range pts {
 			if err := sub.Submit(p); err != nil {
-				res.Dropped++
-				continue
+				// Stop at the first refusal so the dropped points are
+				// exactly the last "dropped" of the batch, and a client can
+				// resend that tail without duplicating anything.
+				res.Dropped = len(pts) - i
+				break
 			}
 			res.Accepted++
 		}

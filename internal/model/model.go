@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 )
@@ -73,21 +72,34 @@ func SegmentKey(dims map[string]string) string {
 	if len(dims) == 0 {
 		return ""
 	}
-	keys := make([]string, 0, len(dims))
+	var buf [128]byte
+	return string(AppendSegmentKey(buf[:0], dims))
+}
+
+// AppendSegmentKey appends the segment key of dims to dst. With up to 8
+// dimensions it does not allocate beyond growing dst, so callers on the
+// ingest path can reuse a buffer and intern the result.
+func AppendSegmentKey(dst []byte, dims map[string]string) []byte {
+	var stack [8]string
+	keys := stack[:0]
 	for k := range dims {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
-	var b strings.Builder
+	// insertion sort: dims are few, and sort.Strings would make keys escape
+	for i := 1; i < len(keys); i++ {
+		for j := i; j > 0 && keys[j] < keys[j-1]; j-- {
+			keys[j], keys[j-1] = keys[j-1], keys[j]
+		}
+	}
 	for i, k := range keys {
 		if i > 0 {
-			b.WriteByte(',')
+			dst = append(dst, ',')
 		}
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(dims[k])
+		dst = append(dst, k...)
+		dst = append(dst, '=')
+		dst = append(dst, dims[k]...)
 	}
-	return b.String()
+	return dst
 }
 
 // ParseSegmentKey is the inverse of SegmentKey.

@@ -137,7 +137,7 @@ func Default() Config {
 	c.Detectors.Quorum = 0.45
 	c.Detectors.MinVotes = 2
 	c.Detectors.Threshold = 4
-	c.Detectors.Warmup = 30
+	c.Detectors.Warmup = 60 // one hour of 1m buckets: variance estimates settle before anyone votes
 	c.Detectors.EWMA.Alpha = 0.1
 	c.Detectors.RobustZ.Window = 120
 	c.Detectors.Seasonal.Alpha = 0.2

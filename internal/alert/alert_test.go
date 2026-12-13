@@ -384,6 +384,11 @@ func TestDispatcherCloseTimeout(t *testing.T) {
 	}
 }
 
+func sized(rc *model.RootCauseReport, delta, expected float64) *model.RootCauseReport {
+	rc.Delta, rc.Expected, rc.Actual = delta, expected, expected+delta
+	return rc
+}
+
 func TestHeadlineRootCause(t *testing.T) {
 	bare := func(metric string) *model.RootCauseReport { return &model.RootCauseReport{Metric: metric} }
 	tests := []struct {
@@ -394,8 +399,9 @@ func TestHeadlineRootCause(t *testing.T) {
 		{"first wins when equal", []*model.RootCauseReport{bare("errors"), bare("revenue")}, "errors"},
 		{"breakdown beats none", []*model.RootCauseReport{bare("errors"), report("revenue", "region=eu")}, "revenue/region=eu"},
 		{"no downgrade", []*model.RootCauseReport{report("revenue", "region=eu"), bare("errors")}, "revenue/region=eu"},
-		{"same metric refreshes", []*model.RootCauseReport{report("revenue", "region=eu"), report("revenue", "region=us")}, "revenue/region=us"},
 		{"same metric no downgrade", []*model.RootCauseReport{report("revenue", "region=eu"), bare("revenue")}, "revenue/region=eu"},
+		{"bigger change wins a tie", []*model.RootCauseReport{sized(report("orders", "region=eu"), -6, 100), sized(report("revenue", "region=eu"), -17, 100)}, "revenue/region=eu"},
+		{"smaller change does not replace", []*model.RootCauseReport{sized(report("revenue", "region=eu"), -17, 100), sized(report("revenue", "region=us"), -5, 100)}, "revenue/region=eu"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

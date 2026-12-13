@@ -63,6 +63,12 @@ type Input struct {
 	Baseline map[string]window.Stat // expected, by canonical segment key
 	Target   []float64              // the metric's history ending at TS
 	Related  []History              // related metrics over the same buckets
+	// Residuals says Target and Related hold residuals (actual − expected)
+	// rather than raw values. Residuals are correlated directly: they are
+	// already free of trend and seasonality, and an incident is a run of
+	// residuals, which differencing would reduce to two spikes. Raw values
+	// are differenced first so a shared daily cycle does not correlate.
+	Residuals bool
 }
 
 // cell is one fully specified segment (all dimensions fixed).

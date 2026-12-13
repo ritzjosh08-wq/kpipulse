@@ -151,15 +151,16 @@ func TestFalsePositiveRateOnNoise(t *testing.T) {
 }
 
 func TestWarmup(t *testing.T) {
+	warm := defaults().Warmup
 	tests := []struct {
 		name   string
 		points int
 		warm   bool
 	}{
-		{config.DetectorEWMA, 29, false},
-		{config.DetectorEWMA, 30, true},
-		{config.DetectorRobustZ, 30, false},
-		{config.DetectorRobustZ, 31, true},
+		{config.DetectorEWMA, warm - 1, false},
+		{config.DetectorEWMA, warm, true},
+		{config.DetectorRobustZ, warm, false},
+		{config.DetectorRobustZ, warm + 1, true},
 		{config.DetectorSeasonal, day, false}, // needs a full day
 		{config.DetectorSeasonal, day + 61, true},
 		{config.DetectorCUSUM, day + 61, true},

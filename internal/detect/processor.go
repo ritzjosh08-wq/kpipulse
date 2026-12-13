@@ -3,6 +3,7 @@ package detect
 import (
 	"log/slog"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/config"
@@ -45,13 +46,14 @@ type metricState struct {
 // shard. It implements ingest.Processor[Result] and is only ever used from
 // its shard's goroutine.
 type Processor struct {
-	cfg      config.Config
-	step     time.Duration
-	metrics  map[string]*metricState
-	now      func() time.Time
-	log      *slog.Logger
-	Overflow int // points dropped because of MaxMetricsPerShard
-	Refused  int // points for buckets that were already emitted
+	cfg     config.Config
+	step    time.Duration
+	metrics map[string]*metricState
+	now     func() time.Time
+	log     *slog.Logger
+	// Counters, safe to read from other goroutines.
+	Overflow atomic.Uint64 // points dropped because of MaxMetricsPerShard
+	Refused  atomic.Uint64 // points for buckets that were already emitted
 }
 
 // NewProcessor returns a processor for one shard.
@@ -95,11 +97,11 @@ func (p *Processor) state(name string) *metricState {
 func (p *Processor) Process(it ingest.Item, wm int64, emit func(Result)) {
 	m := p.state(it.Metric)
 	if m == nil {
-		p.Overflow++
+		p.Overflow.Add(1)
 		return
 	}
 	if !m.bucketer.Add(it.TS, it.Seg, it.Value, it.Recv) {
-		p.Refused++
+		p.Refused.Add(1)
 		return
 	}
 	p.closeMetric(m, wm, emit)

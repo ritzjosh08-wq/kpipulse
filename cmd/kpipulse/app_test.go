@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
 	"net"
@@ -149,6 +151,23 @@ func TestEndToEndOutageAndRestart(t *testing.T) {
 	for _, a := range anomalies {
 		if a.TS.Before(start.Add(outageAt * time.Minute)) {
 			t.Errorf("false positive before the outage: %+v", a)
+		}
+	}
+	mresp, err := http.Get(base + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mbody, _ := io.ReadAll(mresp.Body)
+	mresp.Body.Close()
+	for _, want := range []string{
+		fmt.Sprintf("kpipulse_points_ingested_total %d\n", len(pts)),
+		`kpipulse_anomalies_total{detector="ewma"}`,
+		"kpipulse_pipeline_latency_seconds_count",
+		"kpipulse_incidents_active 1\n",
+		"go_goroutines",
+	} {
+		if !strings.Contains(string(mbody), want) {
+			t.Errorf("/metrics lacks %q", want)
 		}
 	}
 	resp, err := http.Post(base+"/api/incidents/"+in.ID+"/ack", "application/json", strings.NewReader(`{"by":"oncall"}`))

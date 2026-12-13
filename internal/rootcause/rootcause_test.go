@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/rand"
+	randv2 "math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -304,5 +305,62 @@ func BenchmarkAnalyze(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		Analyze(in, Options{MaxDepth: 2, MaxSegments: 5, MaxLag: 10})
+	}
+}
+
+// An incident is a run of residuals. Correlating residuals finds the
+// shared run at lag 0; differencing reduces it to two noisy spikes.
+func TestResidualCorrelation(t *testing.T) {
+	rng := randv2.New(randv2.NewPCG(3, 4))
+	const n, from = 60, 50
+	target := make([]float64, n)
+	errs := make([]float64, n)
+	for i := range target {
+		target[i] = 300 * rng.NormFloat64() // noisy revenue residual
+		errs[i] = 3 * rng.NormFloat64()
+		if i >= from {
+			target[i] -= 1900
+			errs[i] += 110
+		}
+	}
+	tests := []struct {
+		name      string
+		residuals bool
+		minAbsR   float64
+		lag       int
+	}{
+		{"residuals", true, 0.9, 0},
+		{"differences", false, 0, 0},
+	}
+	var rs [2]float64
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, lag, _, ok := crossCorrelate(target, errs, 10, 10, !tt.residuals)
+			if !ok || math.Abs(r) < tt.minAbsR || r > 0 || (tt.residuals && lag != tt.lag) {
+				t.Fatalf("r = %.2f lag %d", r, lag)
+			}
+			rs[i] = math.Abs(r)
+		})
+	}
+	if rs[0] <= rs[1] {
+		t.Fatalf("residual |r| %.2f should beat differenced |r| %.2f", rs[0], rs[1])
+	}
+}
+
+func TestLagMargin(t *testing.T) {
+	// related leads by 2 buckets exactly: the lag must be found.
+	base := make([]float64, 80)
+	rng := randv2.New(randv2.NewPCG(5, 6))
+	for i := range base {
+		base[i] = rng.NormFloat64()
+	}
+	target := make([]float64, 70)
+	related := make([]float64, 70)
+	for i := range target {
+		target[i] = base[i]
+		related[i] = base[i+2] // related[t] = target[t+2]: related moves first
+	}
+	if r, lag, _, _ := crossCorrelate(target, related, 5, 10, false); lag != 2 || r < 0.99 {
+		t.Fatalf("lag %d r %.2f", lag, r)
 	}
 }

@@ -100,20 +100,33 @@ func pearson(x, y []float64, lag int) (r float64, n int) {
 	return cov / math.Sqrt(vx*vy), n
 }
 
+// LagMargin is how much stronger a lagged correlation must be than the
+// simultaneous one to be reported instead: with short windows a lag that
+// is barely better is usually noise.
+const LagMargin = 0.05
+
 // crossCorrelate finds the lag in [−maxLag, maxLag] with the largest |r|
-// between the first differences of target and related. A positive lag
-// means related moves first: related[t] correlates with target[t+lag].
-// Ties prefer the smaller |lag|.
-func crossCorrelate(target, related []float64, maxLag, minOverlap int) (best float64, lag int, r0 float64, ok bool) {
-	dt, dr := diff(target), diff(related)
+// between target and related (their first differences when differences
+// is set). A positive lag means related moves first: related[t]
+// correlates with target[t+lag]. A non-zero lag must beat lag 0 by
+// LagMargin; other ties prefer the smaller |lag|.
+func crossCorrelate(target, related []float64, maxLag, minOverlap int, differences bool) (best float64, lag int, r0 float64, ok bool) {
+	dt, dr := target, related
+	if differences {
+		dt, dr = diff(target), diff(related)
+	}
 	best = math.NaN()
-	r0, _ = pearson(dr, dt, 0)
+	r0, n0 := pearson(dr, dt, 0)
 	for _, l := range lagOrder(maxLag) {
 		r, n := pearson(dr, dt, l)
 		if n < minOverlap || math.IsNaN(r) {
 			continue
 		}
-		if math.IsNaN(best) || math.Abs(r) > math.Abs(best)+1e-9 {
+		margin := 1e-9
+		if l != 0 && n0 >= minOverlap && !math.IsNaN(r0) {
+			margin = LagMargin
+		}
+		if math.IsNaN(best) || math.Abs(r) > math.Abs(best)+margin {
 			best, lag = r, l
 		}
 	}
@@ -135,7 +148,7 @@ func correlate(in Input, opt Options) []model.Correlation {
 		if h.Metric == in.Metric || len(h.Values) != len(in.Target) {
 			continue
 		}
-		r, lag, r0, ok := crossCorrelate(in.Target, h.Values, opt.MaxLag, opt.MinOverlap)
+		r, lag, r0, ok := crossCorrelate(in.Target, h.Values, opt.MaxLag, opt.MinOverlap, !in.Residuals)
 		if !ok || math.Abs(r) < opt.MinAbsR {
 			continue
 		}

@@ -373,6 +373,10 @@ func TestSeriesQueries(t *testing.T) {
 	if _, ok := m.Series("nope", SeriesQuery{}); ok {
 		t.Fatal("unknown metric")
 	}
+	res := m.Residuals("revenue", t0.Add(9*time.Minute), time.Minute, 3)
+	if res[0] != 2 || res[2] != 4 { // values 7..9 minus expected 5
+		t.Fatalf("residuals %v", res)
+	}
 	vals := m.Values("revenue", t0.Add(11*time.Minute), time.Minute, 5)
 	if !math.IsNaN(vals[4]) || !math.IsNaN(vals[3]) || vals[2] != 9 || vals[0] != 7 {
 		t.Fatalf("values %v", vals)

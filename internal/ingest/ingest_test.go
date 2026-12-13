@@ -254,15 +254,16 @@ func TestPipelineBackpressureAndEach(t *testing.T) {
 }
 
 type fakeSub struct {
-	mu   sync.Mutex
-	pts  []model.Point
-	full bool
+	mu    sync.Mutex
+	pts   []model.Point
+	full  bool
+	limit int // refuse once this many are queued (0: no limit)
 }
 
 func (f *fakeSub) Submit(p model.Point) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.full {
+	if f.full || f.limit > 0 && len(f.pts) >= f.limit {
 		return ErrBackpressure
 	}
 	f.pts = append(f.pts, p)
@@ -279,18 +280,20 @@ func TestHandler(t *testing.T) {
 		name   string
 		body   string
 		full   bool
+		limit  int
 		status int
 		sub    string
 	}{
-		{"ok", good + "\n" + good, false, 202, `"accepted":2`},
-		{"invalid point", good + "\n" + `{"ts":1,"value":1}`, false, 202, `"rejected":1`},
-		{"syntax", good + "\n{", false, 400, "line 2"},
-		{"full", good, true, 503, `"dropped":1`},
-		{"too big", `[` + strings.Repeat(" ", MaxBody) + `]`, false, 413, "larger"},
+		{"ok", good + "\n" + good, false, 0, 202, `"accepted":2`},
+		{"invalid point", good + "\n" + `{"ts":1,"value":1}`, false, 0, 202, `"rejected":1`},
+		{"syntax", good + "\n{", false, 0, 400, "line 2"},
+		{"full", good, true, 0, 503, `"dropped":1`},
+		{"tail dropped", good + "\n" + good + "\n" + good, false, 1, 503, `"accepted":1,"rejected":0,"dropped":2`},
+		{"too big", `[` + strings.Repeat(" ", MaxBody) + `]`, false, 0, 413, "larger"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sub := &fakeSub{full: tt.full}
+			sub := &fakeSub{full: tt.full, limit: tt.limit}
 			rec := httptest.NewRecorder()
 			Handler(sub).ServeHTTP(rec, httptest.NewRequest("POST", "/api/ingest", strings.NewReader(tt.body)))
 			if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.sub) {

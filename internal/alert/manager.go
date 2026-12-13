@@ -19,6 +19,7 @@ package alert
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"sort"
 	"strings"
@@ -210,15 +211,30 @@ func (m *Manager) attach(metric string, ts time.Time, a *model.Anomaly, rc *mode
 		}
 	}
 	// The headline root cause is the most explanatory report seen so far
-	// (a dimensional breakdown beats none; correlations add to it). Later
-	// reports of the headline metric refresh it: more history, sharper
-	// picture.
-	if rc != nil && (in.RootCause == nil || explains(rc) > explains(in.RootCause) ||
-		in.RootCause.Metric == metric && explains(rc) >= explains(in.RootCause)) {
+	// (a dimensional breakdown beats none; correlations add to it), and
+	// among equally explanatory ones the most pronounced change: the
+	// first bucket of an incident is often only partly affected.
+	if rc != nil && (in.RootCause == nil || better(rc, in.RootCause)) {
 		in.RootCause = rc
 		in.Fingerprint = Fingerprint(*a, rc)
 	}
 	return in, []change{{kind, clone(in)}}
+}
+
+// better reports whether a should replace b as an incident's headline.
+func better(a, b *model.RootCauseReport) bool {
+	if ea, eb := explains(a), explains(b); ea != eb {
+		return ea > eb
+	}
+	return relChange(a) > relChange(b)
+}
+
+// relChange is |actual-expected| / |expected| (0 when undefined).
+func relChange(rc *model.RootCauseReport) float64 {
+	if rc.Expected == 0 || math.IsNaN(rc.Delta) || math.IsNaN(rc.Expected) {
+		return 0
+	}
+	return math.Abs(rc.Delta / rc.Expected)
 }
 
 // explains ranks how much a report explains: 2 for a dimensional path, 1

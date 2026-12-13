@@ -102,15 +102,15 @@ func TestProcessorGapsAvgAndOverflow(t *testing.T) {
 		}
 	}
 	p.Process(ingest.Item{Metric: "revenue", TS: ts, Value: 5}, ts, emit)
-	if p.Refused != 1 {
-		t.Fatalf("refused = %d", p.Refused)
+	if p.Refused.Load() != 1 {
+		t.Fatalf("refused = %d", p.Refused.Load())
 	}
 	for i := 0; i < MaxMetricsPerShard; i++ {
 		p.metrics[string(rune(i+1000))] = &metricState{bucketer: window.NewBucketer(time.Minute)}
 	}
 	p.Process(ingest.Item{Metric: "one-too-many", TS: ts}, ts, emit)
-	if p.Overflow != 1 {
-		t.Fatalf("overflow = %d", p.Overflow)
+	if p.Overflow.Load() != 1 {
+		t.Fatalf("overflow = %d", p.Overflow.Load())
 	}
 }
 

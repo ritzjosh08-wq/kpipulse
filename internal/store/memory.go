@@ -244,6 +244,17 @@ func addOrSet(acc, v model.Num, n int) model.Num {
 // (inclusive), aligned to step; missing buckets are NaN. Root cause uses it
 // to correlate metrics over the same buckets.
 func (m *Memory) Values(metric string, end time.Time, step time.Duration, n int) []float64 {
+	return m.window(metric, end, step, n, func(p model.SeriesPoint) float64 { return float64(p.Value) })
+}
+
+// Residuals is like Values but returns actual − expected (NaN where
+// either is missing): the part of each bucket the detectors did not
+// expect.
+func (m *Memory) Residuals(metric string, end time.Time, step time.Duration, n int) []float64 {
+	return m.window(metric, end, step, n, func(p model.SeriesPoint) float64 { return float64(p.Value - p.Expected) })
+}
+
+func (m *Memory) window(metric string, end time.Time, step time.Duration, n int, get func(model.SeriesPoint) float64) []float64 {
 	out := make([]float64, n)
 	for i := range out {
 		out[i] = math.NaN()
@@ -261,7 +272,7 @@ func (m *Memory) Values(metric string, end time.Time, step time.Duration, n int)
 		}
 		i := int(p.TS.Sub(start) / step)
 		if i >= 0 && i < n {
-			out[i] = float64(p.Value)
+			out[i] = get(p)
 		}
 	})
 	return out

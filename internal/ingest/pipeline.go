@@ -303,6 +303,7 @@ func (p *Pipeline[R]) runValidator() {
 	h := fnv.New32a()
 	n := uint32(len(p.shards))
 	maxTS := p.maxTS.Load()
+	var segs segInterner
 	sentWM := int64(minInt64)
 	since := 0
 	tick := time.NewTicker(p.opts.Tick)
@@ -344,7 +345,7 @@ func (p *Pipeline[R]) runValidator() {
 			maxTS = ts
 			p.maxTS.Store(ts)
 		}
-		it := Item{Metric: pt.Metric, TS: ts, Value: pt.Value, Seg: model.SegmentKey(pt.Dims), Recv: p.opts.Now().UnixNano(), WM: wm}
+		it := Item{Metric: pt.Metric, TS: ts, Value: pt.Value, Seg: segs.key(pt.Dims), Recv: p.opts.Now().UnixNano(), WM: wm}
 		p.shards[shardFor(h, pt.Metric, n)] <- it
 		if since++; since >= markEvery {
 			broadcast()
@@ -371,6 +372,34 @@ func (p *Pipeline[R]) runShard(i int) {
 			fn(proc)
 		}
 	}
+}
+
+// segInterner builds segment keys into a reused buffer and interns them,
+// so the steady-state ingest path does not allocate a key per point. It
+// is owned by the validator goroutine.
+type segInterner struct {
+	buf []byte
+	m   map[string]string
+}
+
+// maxInterned bounds the table; it is reset when full (cardinality is
+// capped per metric downstream anyway).
+const maxInterned = 1 << 16
+
+func (s *segInterner) key(dims map[string]string) string {
+	if len(dims) == 0 {
+		return ""
+	}
+	s.buf = model.AppendSegmentKey(s.buf[:0], dims)
+	if k, ok := s.m[string(s.buf)]; ok { // no allocation for the lookup
+		return k
+	}
+	if s.m == nil || len(s.m) >= maxInterned {
+		s.m = make(map[string]string, 256)
+	}
+	k := string(s.buf)
+	s.m[k] = k
+	return k
 }
 
 // ShardFor returns the shard (0..n-1) that owns metric: FNV-1a of the

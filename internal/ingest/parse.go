@@ -83,10 +83,20 @@ func (w *wirePoint) point() (model.Point, error) {
 // ParsePoint decodes and validates one JSON object.
 func ParsePoint(b []byte) (model.Point, error) {
 	var w wirePoint
-	if err := json.Unmarshal(b, &w); err != nil {
+	if err := unmarshalPoint(&fastParser{}, b, &w); err != nil {
 		return model.Point{}, fmt.Errorf("invalid JSON: %w", err)
 	}
 	return w.point()
+}
+
+// unmarshalPoint tries the allocation-light fast path and falls back to
+// encoding/json for anything else.
+func unmarshalPoint(f *fastParser, b []byte, w *wirePoint) error {
+	if f.parse(b, w) {
+		return nil
+	}
+	*w = wirePoint{}
+	return json.Unmarshal(b, w)
 }
 
 // Decode reads a body that is either a JSON array of points or NDJSON, and
@@ -127,9 +137,10 @@ func decodeArray(r io.Reader, fn func(model.Point) error, bad func(*LineError)) 
 	if err := json.NewDecoder(r).Decode(&ws); err != nil {
 		return &LineError{Line: 1, Err: fmt.Errorf("invalid JSON array: %w", err)}
 	}
+	f := fastParser{intern: map[string]string{}}
 	for i, raw := range ws {
 		var w wirePoint
-		if err := json.Unmarshal(raw, &w); err != nil {
+		if err := unmarshalPoint(&f, raw, &w); err != nil {
 			return &LineError{Line: i + 1, Err: fmt.Errorf("invalid JSON: %w", err)}
 		}
 		p, err := w.point()
@@ -154,14 +165,14 @@ func DecodeNDJSON(r io.Reader, fn func(model.Point) error, bad func(*LineError))
 	sc.Buffer(make([]byte, 0, 4096), MaxLine)
 	line := 0
 	var w wirePoint
+	f := fastParser{intern: map[string]string{}}
 	for sc.Scan() {
 		line++
 		b := bytes.TrimSpace(sc.Bytes())
 		if len(b) == 0 {
 			continue
 		}
-		w = wirePoint{}
-		if err := json.Unmarshal(b, &w); err != nil {
+		if err := unmarshalPoint(&f, b, &w); err != nil {
 			return &LineError{Line: line, Err: fmt.Errorf("invalid JSON: %w", err)}
 		}
 		p, err := w.point()
