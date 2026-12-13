@@ -209,15 +209,29 @@ func (m *Manager) attach(metric string, ts time.Time, a *model.Anomaly, rc *mode
 			kind = KindEscalated
 		}
 	}
-	// The root cause of the incident's first metric is the headline; later
-	// anomalies of that metric refresh it (more history, sharper picture).
-	if rc != nil && (in.RootCause == nil || in.RootCause.Metric == metric) {
+	// The headline root cause is the most explanatory report seen so far
+	// (a dimensional breakdown beats none; correlations add to it). Later
+	// reports of the headline metric refresh it: more history, sharper
+	// picture.
+	if rc != nil && (in.RootCause == nil || explains(rc) > explains(in.RootCause) ||
+		in.RootCause.Metric == metric && explains(rc) >= explains(in.RootCause)) {
 		in.RootCause = rc
-		if in.Fingerprint == "" || strings.HasPrefix(in.Fingerprint, metric+"|") {
-			in.Fingerprint = Fingerprint(*a, rc)
-		}
+		in.Fingerprint = Fingerprint(*a, rc)
 	}
 	return in, []change{{kind, clone(in)}}
+}
+
+// explains ranks how much a report explains: 2 for a dimensional path, 1
+// for correlated metrics.
+func explains(rc *model.RootCauseReport) int {
+	n := 0
+	if len(rc.TopPath) > 0 {
+		n += 2
+	}
+	if len(rc.Correlations) > 0 {
+		n++
+	}
+	return n
 }
 
 func describe(a *model.Anomaly) string {
@@ -291,21 +305,19 @@ func (m *Manager) resolveQuiet() []change {
 			}
 		}
 		if done {
-			m.resolve(in, "all metrics back to normal")
+			// Stamp the moment the incident went quiet, not the newest
+			// bucket seen: shards (and so metrics) may run ahead of each
+			// other, by far during a replay.
+			m.resolve(in, in.End.Add(quiet), "all metrics back to normal")
 			out = append(out, change{KindResolved, clone(in)})
 		}
 	}
 	return out
 }
 
-func (m *Manager) resolve(in *model.Incident, why string) {
+// resolve marks in resolved at event time at.
+func (m *Manager) resolve(in *model.Incident, at time.Time, why string) {
 	in.State = model.StateResolved
-	at := in.End
-	for _, metric := range in.Metrics {
-		if t := m.lastSeen[metric]; t.After(at) {
-			at = t
-		}
-	}
 	in.Timeline = append(in.Timeline, model.TimelineEntry{TS: at, Kind: KindResolved, Message: why})
 }
 
@@ -345,7 +357,13 @@ func (m *Manager) Resolve(id, by string) (model.Incident, error) {
 		return model.Incident{}, ErrNotFound
 	}
 	if in.State != model.StateResolved {
-		m.resolve(in, "resolved by "+by)
+		at := in.End
+		for _, metric := range in.Metrics {
+			if t := m.lastSeen[metric]; t.After(at) {
+				at = t
+			}
+		}
+		m.resolve(in, at, "resolved by "+by)
 	}
 	c := clone(in)
 	notes := m.resolutionNotes(c)

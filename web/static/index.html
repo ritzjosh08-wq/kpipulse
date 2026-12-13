@@ -16,7 +16,7 @@
     document.documentElement.dataset.theme = t;
   })();
 </script>
-<link rel="stylesheet" href="/assets/styles.css">
+<link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -42,8 +42,14 @@
         <span class="dot" id="conn-dot" aria-hidden="true"></span>
         <span id="conn-text">Connecting…</span>
       </div>
-      <span class="stat" id="last-bucket" title="Start of the most recent analysed bucket"></span>
+      <span class="stat" id="last-bucket" title="Start of the most recent closed bucket"></span>
       <div class="spacer"></div>
+      <label class="field" title="Detector whose expected band is drawn">
+        <span class="lbl hide-sm">Band</span>
+        <select id="detector" aria-label="Detector band">
+          <option value="ensemble">Ensemble</option>
+        </select>
+      </label>
       <div class="segmented" role="radiogroup" aria-label="Time range" id="range">
         <button role="radio" data-range="60">1h</button>
         <button role="radio" data-range="180">3h</button>
@@ -69,7 +75,7 @@
       <section class="view" data-view="overview" aria-labelledby="h-overview">
         <div class="view-head">
           <h1 id="h-overview">Overview</h1>
-          <p class="sub" id="overview-sub">Live health of every KPI with expected ranges learned from history.</p>
+          <p class="sub">Live health of every KPI. The shaded band is the range the detectors expect; dots are anomalies.</p>
         </div>
         <div class="banner" id="active-banner" hidden></div>
         <div class="cards" id="cards" aria-busy="true"></div>
@@ -89,15 +95,19 @@
       <section class="view" data-view="incidents" aria-labelledby="h-incidents" hidden>
         <div class="view-head">
           <h1 id="h-incidents">Incidents</h1>
-          <p class="sub">Anomalies grouped over time with their root cause. Select a row for details.</p>
+          <p class="sub">Anomalies grouped by time with their root cause. Select a row or a bar for details.</p>
         </div>
+        <section class="panel chart-panel" aria-labelledby="h-tl">
+          <div class="panel-head"><h2 id="h-tl">Timeline</h2><span class="stat" id="tl-range"></span></div>
+          <div class="tl" id="inc-timeline"></div>
+        </section>
         <div class="toolbar">
           <label class="field"><span class="sr-only">Filter incidents</span>
             <input type="search" id="inc-q" placeholder="Filter by KPI, cause or ID…" autocomplete="off"></label>
           <label class="field"><span class="lbl">Status</span>
-            <select id="inc-status"><option value="">All</option><option value="active" selected>Active</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select></label>
+            <select id="inc-status"><option value="">All</option><option value="active" selected>Active</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option></select></label>
           <label class="field"><span class="lbl">Severity</span>
-            <select id="inc-sev"><option value="">Any</option><option value="minor">Minor+</option><option value="major">Major+</option><option value="critical">Critical</option></select></label>
+            <select id="inc-sev"><option value="">Any</option><option value="warning">Warning+</option><option value="critical">Critical</option></select></label>
           <span class="stat" id="inc-count"></span>
         </div>
         <div class="table-wrap panel flush">
@@ -106,12 +116,12 @@
             <thead><tr>
               <th scope="col" data-sort="severity" aria-sort="none"><button>Severity</button></th>
               <th scope="col" data-sort="id" aria-sort="none"><button>ID</button></th>
-              <th scope="col" data-sort="kpi" aria-sort="none"><button>KPI</button></th>
-              <th scope="col" data-sort="top_cause" aria-sort="none"><button>Root cause</button></th>
+              <th scope="col" data-sort="kpi" aria-sort="none"><button>KPIs</button></th>
+              <th scope="col" data-sort="cause" aria-sort="none"><button>Root cause</button></th>
               <th scope="col" data-sort="start" aria-sort="descending"><button>Started</button></th>
               <th scope="col" data-sort="duration" aria-sort="none"><button>Duration</button></th>
               <th scope="col" data-sort="impact" aria-sort="none" class="num"><button>Impact</button></th>
-              <th scope="col" data-sort="status" aria-sort="none"><button>Status</button></th>
+              <th scope="col" data-sort="state" aria-sort="none"><button>Status</button></th>
             </tr></thead>
             <tbody></tbody>
           </table>
@@ -122,7 +132,7 @@
       <section class="view" data-view="kpis" aria-labelledby="h-kpis" hidden>
         <div class="view-head">
           <h1 id="h-kpis">KPIs</h1>
-          <p class="sub">Drag across a chart to zoom, double-click or press Escape to reset. Shaded areas are incidents.</p>
+          <p class="sub">Drag across a chart to zoom; double-click or press Escape to reset. Red areas are incidents.</p>
         </div>
         <div class="chips" id="kpi-chips" role="tablist" aria-label="KPI"></div>
         <div id="kpi-detail"></div>
@@ -135,9 +145,9 @@
           <section class="panel" aria-labelledby="h-access">
             <h2 id="h-access">Access</h2>
             <form id="key-form" class="stack">
-              <label class="field col"><span class="lbl">API key</span>
+              <label class="field col"><span class="lbl">Bearer token</span>
                 <input type="password" id="api-key" autocomplete="off" placeholder="Only needed if the server sets one"></label>
-              <label class="field col"><span class="lbl">Your name (for acknowledgements and notes)</span>
+              <label class="field col"><span class="lbl">Your name (for acknowledgements)</span>
                 <input type="text" id="who" autocomplete="name" placeholder="e.g. on-call"></label>
               <div><button class="btn primary" type="submit">Save</button></div>
             </form>
@@ -148,13 +158,13 @@
               <button role="radio" data-theme="dark">Dark</button>
             </div>
           </section>
-          <section class="panel" aria-labelledby="h-cal">
-            <h2 id="h-cal">Feedback calibration</h2>
-            <p class="sub">Marking incidents as false positives raises that KPI's threshold by 10%; true positives lower it by 3% (bounded 0.8×–2×).</p>
-            <div id="calibration"></div>
+          <section class="panel" aria-labelledby="h-det">
+            <h2 id="h-det">Detectors</h2>
+            <p class="sub">Every bucket is scored by each detector; the ensemble flags it when a weighted quorum agrees. Pick a detector in the top bar to draw its own band.</p>
+            <ul class="det-list" id="detector-info"></ul>
             <h2>Endpoints</h2>
             <ul class="links">
-              <li><a href="/api/openapi.json" target="_blank" rel="noopener">OpenAPI document</a></li>
+              <li><a href="/api/kpis" target="_blank" rel="noopener">KPIs (JSON)</a></li>
               <li><a href="/metrics" target="_blank" rel="noopener">Prometheus metrics</a></li>
               <li><a href="/readyz" target="_blank" rel="noopener">Readiness</a></li>
             </ul>
@@ -178,8 +188,7 @@
   <div class="drawer-body" id="dr-body"></div>
   <div class="drawer-foot">
     <button class="btn primary" id="dr-ack">Acknowledge</button>
-    <button class="btn" id="dr-tp">Confirm true positive</button>
-    <button class="btn danger" id="dr-fp">False positive</button>
+    <button class="btn" id="dr-resolve">Resolve</button>
   </div>
 </aside>
 
@@ -195,6 +204,6 @@
 <div class="tooltip" id="tooltip" role="presentation" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-<script src="/assets/app.js" defer></script>
+<script src="/app.js" defer></script>
 </body>
 </html>

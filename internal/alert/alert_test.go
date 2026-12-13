@@ -383,3 +383,54 @@ func TestDispatcherCloseTimeout(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 }
+
+func TestHeadlineRootCause(t *testing.T) {
+	bare := func(metric string) *model.RootCauseReport { return &model.RootCauseReport{Metric: metric} }
+	tests := []struct {
+		name    string
+		reports []*model.RootCauseReport // metrics in order of arrival
+		want    string                   // headline metric/top segment
+	}{
+		{"first wins when equal", []*model.RootCauseReport{bare("errors"), bare("revenue")}, "errors"},
+		{"breakdown beats none", []*model.RootCauseReport{bare("errors"), report("revenue", "region=eu")}, "revenue/region=eu"},
+		{"no downgrade", []*model.RootCauseReport{report("revenue", "region=eu"), bare("errors")}, "revenue/region=eu"},
+		{"same metric refreshes", []*model.RootCauseReport{report("revenue", "region=eu"), report("revenue", "region=us")}, "revenue/region=us"},
+		{"same metric no downgrade", []*model.RootCauseReport{report("revenue", "region=eu"), bare("revenue")}, "revenue/region=eu"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := at(0)
+			m, _ := newManager(nil, &now)
+			var in *model.Incident
+			for i, rc := range tt.reports {
+				in = m.Observe(rc.Metric, at(i), anomaly(rc.Metric, model.SeverityWarning, -5), rc)
+			}
+			got := in.RootCause.Metric
+			if top := in.RootCause.TopSegment(); top != "" {
+				got += "/" + top
+			}
+			if got != tt.want {
+				t.Fatalf("headline %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveStampWithSkewedMetrics(t *testing.T) {
+	now := at(0)
+	m, _ := newManager(nil, &now)
+	m.Observe("a", at(0), anomaly("a", model.SeverityWarning, -5), nil)
+	m.Observe("b", at(0), anomaly("b", model.SeverityWarning, -5), nil)
+	for i := 1; i <= 60; i++ { // metric a runs far ahead of b (another shard)
+		m.Observe("a", at(i), nil, nil)
+	}
+	for i := 1; i <= 5; i++ {
+		m.Observe("b", at(i), nil, nil)
+	}
+	in, _ := m.Get("INC-0001")
+	last := in.Timeline[len(in.Timeline)-1]
+	want := at(m.cfg.ResolveAfter) // quiet since the anomaly at minute 0
+	if in.State != model.StateResolved || !last.TS.Equal(want) {
+		t.Fatalf("state %s, resolved at %v, want %v", in.State, last.TS, want)
+	}
+}

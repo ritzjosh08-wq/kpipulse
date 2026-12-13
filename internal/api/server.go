@@ -1,0 +1,509 @@
+// Package api serves KPI Pulse over HTTP: a JSON REST API, a Server-Sent
+// Events stream with Last-Event-ID resume, health probes and the embedded
+// dashboard, behind a middleware chain:
+//
+//	RequestID -> Logger -> Recover -> CORS -> BearerAuth -> RateLimit -> Gzip -> mux
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ritzjosh08-wq/kpipulse/internal/alert"
+	"github.com/ritzjosh08-wq/kpipulse/internal/config"
+	"github.com/ritzjosh08-wq/kpipulse/internal/ingest"
+	"github.com/ritzjosh08-wq/kpipulse/internal/model"
+	"github.com/ritzjosh08-wq/kpipulse/internal/store"
+)
+
+// Options wire the server to the rest of the system.
+type Options struct {
+	Config    config.Config
+	Store     *store.Store
+	Alerts    *alert.Manager
+	Ingest    ingest.Submitter
+	Ready     func() bool
+	Hub       *Hub
+	Metrics   http.Handler // GET /metrics; nil: not served
+	Pprof     http.Handler // mounted at /debug/pprof/ when non-nil
+	Static    fs.FS        // dashboard; nil: not served
+	Logger    *slog.Logger
+	Version   string
+	Heartbeat time.Duration // SSE keep-alive (default 15s)
+}
+
+// Server is the HTTP front end.
+type Server struct {
+	opts Options
+	mux  *http.ServeMux
+	h    http.Handler
+	// base is cancelled when shutdown begins, ending SSE streams so that
+	// http.Server.Shutdown does not wait for them.
+	base   context.Context
+	cancel context.CancelFunc
+}
+
+// New builds the server and its routes.
+func New(opts Options) *Server {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if opts.Heartbeat <= 0 {
+		opts.Heartbeat = 15 * time.Second
+	}
+	if opts.Ready == nil {
+		opts.Ready = func() bool { return true }
+	}
+	if opts.Hub == nil {
+		opts.Hub = NewHub(512)
+	}
+	s := &Server{opts: opts, mux: http.NewServeMux()}
+	s.base, s.cancel = context.WithCancel(context.Background())
+	s.routes()
+	isStream := func(r *http.Request) bool { return r.URL.Path == "/api/stream" }
+	protected := func(r *http.Request) bool {
+		return strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/version" || r.URL.Path == "/metrics" || strings.HasPrefix(r.URL.Path, "/debug/")
+	}
+	limited := func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/api/") && !isStream(r) }
+	sc := opts.Config.Server
+	s.h = Chain(s.mux,
+		RequestID(),
+		Logger(opts.Logger),
+		Recover(opts.Logger),
+		CORS(sc.CORSOrigins),
+		BearerAuth(sc.AuthToken, protected),
+		NewRateLimiter(sc.RateLimit, sc.Burst, nil).Middleware(limited),
+		Gzip(isStream),
+	)
+	return s
+}
+
+// Handler returns the root handler with all middleware.
+func (s *Server) Handler() http.Handler { return s.h }
+
+// Hub returns the event hub.
+func (s *Server) Hub() *Hub { return s.opts.Hub }
+
+func (s *Server) routes() {
+	m := s.mux
+	m.Handle("POST /api/ingest", ingest.Handler(s.opts.Ingest))
+	m.HandleFunc("GET /api/kpis", s.listKPIs)
+	m.HandleFunc("GET /api/kpis/{name}", s.getKPI)
+	m.HandleFunc("GET /api/kpis/{name}/series", s.getSeries)
+	m.HandleFunc("GET /api/anomalies", s.listAnomalies)
+	m.HandleFunc("GET /api/incidents", s.listIncidents)
+	m.HandleFunc("GET /api/incidents/{id}", s.getIncident)
+	m.HandleFunc("POST /api/incidents/{id}/ack", s.ackIncident)
+	m.HandleFunc("POST /api/incidents/{id}/resolve", s.resolveIncident)
+	m.HandleFunc("GET /api/stream", s.stream)
+	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"version": s.opts.Version})
+	})
+	m.HandleFunc("/api/", s.notFound)
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !s.opts.Ready() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	if s.opts.Metrics != nil {
+		m.Handle("GET /metrics", s.opts.Metrics)
+	}
+	if s.opts.Pprof != nil {
+		m.Handle("/debug/pprof/", s.opts.Pprof)
+	}
+	if s.opts.Static != nil {
+		files := http.FileServer(http.FS(s.opts.Static))
+		// "/" rather than "GET /": a method-specific root would conflict
+		// with the "/api/" catch-all.
+		m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			files.ServeHTTP(w, r)
+		}))
+	}
+}
+
+// notFound answers unknown /api paths with JSON: 405 and Allow when the
+// path exists for another method, 404 otherwise. (A "/api/" catch-all
+// would otherwise shadow the mux's own 405.)
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	var allow []string
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if method == r.Method {
+			continue
+		}
+		probe := r.Clone(r.Context())
+		probe.Method = method
+		if _, pattern := s.mux.Handler(probe); pattern != "" && pattern != "/api/" {
+			allow = append(allow, method)
+		}
+	}
+	if len(allow) > 0 {
+		w.Header().Set("Allow", strings.Join(allow, ", "))
+		writeError(w, r, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeError(w, r, http.StatusNotFound, "not found")
+}
+
+// kpiView is a metric in API responses.
+type kpiView struct {
+	store.MetricInfo
+	Detectors []string `json:"detectors"`
+	Related   []string `json:"related,omitempty"`
+}
+
+func (s *Server) kpi(info store.MetricInfo) kpiView {
+	mc := s.opts.Config.Metric(info.Name)
+	if info.Description == "" {
+		info.Description = mc.Description
+	}
+	if info.Unit == "" {
+		info.Unit = mc.Unit
+	}
+	return kpiView{MetricInfo: info, Detectors: s.opts.Config.DetectorsFor(info.Name), Related: mc.Related}
+}
+
+func (s *Server) listKPIs(w http.ResponseWriter, r *http.Request) {
+	infos := s.opts.Store.Metrics()
+	views := make([]kpiView, 0, len(infos))
+	for _, i := range infos {
+		views = append(views, s.kpi(i))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"bucket":    s.opts.Config.Bucket.D().String(),
+		"detectors": config.KnownDetectors,
+		"metrics":   views,
+	})
+}
+
+func (s *Server) getKPI(w http.ResponseWriter, r *http.Request) {
+	info, ok := s.opts.Store.Info(r.PathValue("name"))
+	if !ok {
+		writeError(w, r, http.StatusNotFound, "unknown metric "+strconv.Quote(r.PathValue("name")))
+		return
+	}
+	writeJSON(w, http.StatusOK, s.kpi(info))
+}
+
+func (s *Server) getSeries(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var sq store.SeriesQuery
+	var err error
+	if sq.From, err = parseTime(q.Get("from")); err != nil {
+		writeError(w, r, http.StatusBadRequest, "from: "+err.Error())
+		return
+	}
+	if sq.To, err = parseTime(q.Get("to")); err != nil {
+		writeError(w, r, http.StatusBadRequest, "to: "+err.Error())
+		return
+	}
+	if v := q.Get("step"); v != "" {
+		if sq.Step, err = time.ParseDuration(v); err != nil || sq.Step < 0 {
+			writeError(w, r, http.StatusBadRequest, "step: want a duration such as 5m")
+			return
+		}
+	}
+	if sq.Limit, err = intParam(q.Get("limit"), 0, 100000); err != nil {
+		writeError(w, r, http.StatusBadRequest, "limit: "+err.Error())
+		return
+	}
+	sq.Detector = q.Get("detector")
+	if sq.Detector != "" && !contains(config.KnownDetectors, sq.Detector) && sq.Detector != "ensemble" {
+		writeError(w, r, http.StatusBadRequest, "detector: unknown "+strconv.Quote(sq.Detector))
+		return
+	}
+	if sq.Detector == "ensemble" {
+		sq.Detector = ""
+	}
+	series, ok := s.opts.Store.Series(r.PathValue("name"), sq)
+	if !ok {
+		writeError(w, r, http.StatusNotFound, "unknown metric "+strconv.Quote(r.PathValue("name")))
+		return
+	}
+	writeJSON(w, http.StatusOK, series)
+}
+
+func (s *Server) listAnomalies(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	aq := store.AnomalyQuery{Metric: q.Get("metric")}
+	var err error
+	if aq.Limit, err = intParam(q.Get("limit"), 100, 1000); err != nil {
+		writeError(w, r, http.StatusBadRequest, "limit: "+err.Error())
+		return
+	}
+	if aq.MinSeverity, err = model.ParseSeverity(q.Get("severity")); err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	if aq.Since, err = parseTime(q.Get("since")); err != nil {
+		writeError(w, r, http.StatusBadRequest, "since: "+err.Error())
+		return
+	}
+	out := s.opts.Store.Anomalies(aq)
+	if out == nil {
+		out = []model.Anomaly{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+var incidentStates = []string{"", "active", string(model.StateOpen), string(model.StateAcknowledged), string(model.StateResolved)}
+
+func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	if !contains(incidentStates, state) {
+		writeError(w, r, http.StatusBadRequest, "state: want active, open, acknowledged or resolved")
+		return
+	}
+	limit, err := intParam(r.URL.Query().Get("limit"), 100, 1000)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "limit: "+err.Error())
+		return
+	}
+	out := s.opts.Alerts.List(state, limit)
+	if out == nil {
+		out = []model.Incident{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.opts.Alerts.Get(r.PathValue("id"))
+	if !ok {
+		writeError(w, r, http.StatusNotFound, "incident not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, in)
+}
+
+type actionBody struct {
+	By   string `json:"by"`
+	Note string `json:"note"`
+}
+
+func readAction(w http.ResponseWriter, r *http.Request) (actionBody, bool) {
+	var b actionBody
+	body := http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(body).Decode(&b); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, r, http.StatusBadRequest, "body: "+err.Error())
+		return b, false
+	}
+	if len(b.By) > 100 || len(b.Note) > 2000 {
+		writeError(w, r, http.StatusBadRequest, "by or note too long")
+		return b, false
+	}
+	return b, true
+}
+
+func (s *Server) ackIncident(w http.ResponseWriter, r *http.Request) {
+	b, ok := readAction(w, r)
+	if !ok {
+		return
+	}
+	in, err := s.opts.Alerts.Ack(r.PathValue("id"), b.By, b.Note)
+	switch {
+	case errors.Is(err, alert.ErrNotFound):
+		writeError(w, r, http.StatusNotFound, "incident not found")
+	case errors.Is(err, alert.ErrResolved):
+		writeError(w, r, http.StatusConflict, "incident already resolved")
+	default:
+		writeJSON(w, http.StatusOK, in)
+	}
+}
+
+func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
+	b, ok := readAction(w, r)
+	if !ok {
+		return
+	}
+	if b.By == "" {
+		b.By = "anonymous"
+	}
+	in, err := s.opts.Alerts.Resolve(r.PathValue("id"), b.By)
+	if errors.Is(err, alert.ErrNotFound) {
+		writeError(w, r, http.StatusNotFound, "incident not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, in)
+}
+
+// stream serves Server-Sent Events. It subscribes before replaying, so no
+// message published in between is lost, and skips replayed IDs it then
+// receives again. A client resuming with Last-Event-ID (or ?last_event_id=,
+// which EventSource reconnects cannot set as a header) gets the missed
+// messages, or a "reset" event when they are no longer remembered.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, r, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	hub := s.opts.Hub
+	ch, unsubscribe := hub.Subscribe(256)
+	defer unsubscribe()
+
+	last := r.Header.Get("Last-Event-ID")
+	if last == "" {
+		last = r.URL.Query().Get("last_event_id")
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, "retry: 2000\n\n")
+	send := func(m Message) bool {
+		_, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", m.ID, m.Event, m.Data)
+		return err == nil
+	}
+	var sent uint64
+	if last != "" {
+		id, err := strconv.ParseUint(last, 10, 64)
+		replay, complete := hub.Since(id)
+		if err != nil || !complete {
+			fmt.Fprintf(w, "event: reset\ndata: {\"last_id\":%d}\n\n", hub.LastID())
+		} else {
+			for _, m := range replay {
+				if !send(m) {
+					return
+				}
+				sent = m.ID
+			}
+		}
+	}
+	fmt.Fprintf(w, "event: hello\ndata: {\"last_id\":%d,\"version\":%q}\n\n", hub.LastID(), s.opts.Version)
+	flusher.Flush()
+
+	beat := time.NewTicker(s.opts.Heartbeat)
+	defer beat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.base.Done():
+			return
+		case m := <-ch:
+			if m.ID <= sent {
+				continue
+			}
+			if !send(m) {
+				return
+			}
+			sent = m.ID
+			// drain what is already queued before flushing once
+			for n := len(ch); n > 0; n-- {
+				m = <-ch
+				if m.ID > sent && send(m) {
+					sent = m.ID
+				}
+			}
+			flusher.Flush()
+		case <-beat.C:
+			fmt.Fprintf(w, "event: heartbeat\ndata: {\"ts\":%q}\n\n", time.Now().UTC().Format(time.RFC3339))
+			flusher.Flush()
+		}
+	}
+}
+
+// Serve runs the server on ln until ctx is cancelled, then shuts down
+// gracefully: SSE streams end first, in-flight requests get grace to
+// finish.
+func (s *Server) Serve(ctx context.Context, ln net.Listener, grace time.Duration) error {
+	srv := &http.Server{
+		Handler:           s.h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		ErrorLog:          slog.NewLogLogger(s.opts.Logger.Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return s.base },
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	s.cancel()
+	sctx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, `{"error":"encoding failed"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(append(b, '\n'))
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg, "request_id": RequestIDFrom(r.Context())})
+}
+
+// parseTime accepts RFC 3339 or unix seconds; "" is the zero time.
+func parseTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return time.Unix(n, 0).UTC(), nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return t, errors.New("want RFC 3339 or unix seconds")
+	}
+	return t, nil
+}
+
+func intParam(s string, def, maxV int) (int, error) {
+	if s == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 {
+		return 0, errors.New("want a non-negative integer")
+	}
+	return min(n, maxV), nil
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

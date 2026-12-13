@@ -20,6 +20,7 @@ package ingest
 import (
 	"context"
 	"errors"
+	"hash"
 	"hash/fnv"
 	"log/slog"
 	"sync"
@@ -344,13 +345,7 @@ func (p *Pipeline[R]) runValidator() {
 			p.maxTS.Store(ts)
 		}
 		it := Item{Metric: pt.Metric, TS: ts, Value: pt.Value, Seg: model.SegmentKey(pt.Dims), Recv: p.opts.Now().UnixNano(), WM: wm}
-		shard := 0
-		if n > 1 {
-			h.Reset()
-			h.Write([]byte(pt.Metric))
-			shard = int(h.Sum32() % n)
-		}
-		p.shards[shard] <- it
+		p.shards[shardFor(h, pt.Metric, n)] <- it
 		if since++; since >= markEvery {
 			broadcast()
 		}
@@ -376,6 +371,22 @@ func (p *Pipeline[R]) runShard(i int) {
 			fn(proc)
 		}
 	}
+}
+
+// ShardFor returns the shard (0..n-1) that owns metric: FNV-1a of the
+// name modulo n. Recovery uses it to hand detector state to the same shard
+// that will receive the metric's points.
+func ShardFor(metric string, n int) int {
+	return shardFor(fnv.New32a(), metric, uint32(max(n, 1)))
+}
+
+func shardFor(h hash.Hash32, metric string, n uint32) int {
+	if n <= 1 {
+		return 0
+	}
+	h.Reset()
+	h.Write([]byte(metric))
+	return int(h.Sum32() % n)
 }
 
 type discard struct{}
