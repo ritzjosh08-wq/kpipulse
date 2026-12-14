@@ -26,7 +26,8 @@ export function initShortcuts({ palette }) {
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || typing(e) || document.querySelector("dialog[open]")) return;
-    const k = e.key;
+    // Shift+/ is "?" on US layouts; some synthetic or IME events leave key empty
+    const k = e.key || (e.code === "Slash" ? (e.shiftKey ? "?" : "/") : "");
     if (pending) {
       const fn = sequences.get(pending + " " + k);
       pending = "";

@@ -94,6 +94,12 @@ export function startRouter() {
     if (url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/debug/") || url.pathname.startsWith("/assets/")) return;
     if (url.pathname === "/metrics" && url.search.includes("format=prometheus")) return;
     e.preventDefault();
+    if (url.hash && url.pathname === location.pathname) {
+      // in-page link (the skip link): move focus, keep the URL clean
+      const target = document.getElementById(url.hash.slice(1));
+      if (target) target.focus();
+      return;
+    }
     navigate(url.pathname + url.search);
   });
   render({ focus: false });
