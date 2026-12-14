@@ -58,10 +58,10 @@ func Handler(sub Submitter) http.Handler {
 		var tooBig *http.MaxBytesError
 		switch {
 		case errors.As(err, &tooBig):
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("body larger than %d bytes", MaxBody)})
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", fmt.Sprintf("body larger than %d bytes", MaxBody))
 			return
 		case err != nil:
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 			return
 		}
 		for i, p := range pts {
@@ -87,6 +87,20 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeError writes the API's error shape. The request ID comes from the
+// X-Request-ID response header the API's middleware set before this
+// handler ran.
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	type detail struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	writeJSON(w, status, struct {
+		Error     detail `json:"error"`
+		RequestID string `json:"request_id,omitempty"`
+	}{detail{code, msg}, w.Header().Get("X-Request-ID")})
 }
 
 // StreamOptions configure ReadStream.

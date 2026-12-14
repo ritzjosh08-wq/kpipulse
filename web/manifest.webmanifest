@@ -1,0 +1,13 @@
+{
+  "name": "KPI Pulse",
+  "short_name": "KPI Pulse",
+  "description": "Real-time KPI anomaly detection and root cause.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d0e12",
+  "theme_color": "#0d0e12",
+  "icons": [
+    { "src": "/assets/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

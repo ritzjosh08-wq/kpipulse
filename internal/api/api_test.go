@@ -52,7 +52,11 @@ func newTestServer(t *testing.T, mutate func(*config.Config)) (*Server, *alert.M
 	st.AddAnomaly(*an)
 	sub := &fakeSub{}
 	s := New(Options{Config: cfg, Store: st, Alerts: am, Ingest: sub, Version: "test", Heartbeat: 20 * time.Millisecond,
-		Static:  fstest.MapFS{"index.html": {Data: []byte("<h1>KPI Pulse</h1>")}},
+		Static: fstest.MapFS{
+			"index.html":     {Data: []byte("<h1>KPI Pulse</h1>")},
+			"js/main.js":     {Data: []byte("export {}")},
+			"assets/a.woff2": {Data: []byte("wOF2")},
+		},
 		Metrics: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "kpipulse_up 1\n") })})
 	t.Cleanup(func() { s.cancel() })
 	return s, am, sub
@@ -389,3 +393,73 @@ func TestServeShutsDownWithOpenStreams(t *testing.T) {
 }
 
 func slogDiscard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestDashboardRouting(t *testing.T) {
+	const html = "text/html,application/xhtml+xml"
+	tests := []struct {
+		name     string
+		target   string
+		accept   string
+		token    bool
+		status   int
+		contains string
+		cache    string
+	}{
+		{"root", "/", html, false, 200, "KPI Pulse", "no-cache"},
+		{"client route", "/incidents/INC-0042", html, false, 200, "KPI Pulse", "no-cache"},
+		{"nested client route", "/metrics/revenue", "", false, 200, "KPI Pulse", "no-cache"},
+		{"module", "/js/main.js", "*/*", false, 200, "export", "no-cache"},
+		{"font is cached", "/assets/a.woff2", "*/*", false, 200, "wOF2", "max-age"},
+		{"missing asset is 404 not html", "/js/nope.js", "*/*", false, 404, `"code":"not_found"`, ""},
+		{"metrics page for browsers", "/metrics", html, false, 200, "KPI Pulse", "no-cache"},
+		{"prometheus for scrapers", "/metrics", "text/plain;version=0.0.4", false, 200, "kpipulse_up 1", ""},
+		{"prometheus on request", "/metrics?format=prometheus", html, false, 200, "kpipulse_up 1", ""},
+		{"metrics page is public with a token", "/metrics", html, true, 200, "KPI Pulse", "no-cache"},
+		{"prometheus needs the token", "/metrics", "*/*", true, 401, `"code":"unauthorized"`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _, _ := newTestServer(t, func(c *config.Config) {
+				if tt.token {
+					c.Server.AuthToken = "s3cret"
+				}
+			})
+			rec := do(s.Handler(), "GET", tt.target, "", "Accept", tt.accept)
+			if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.contains) {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			if tt.cache != "" && !strings.Contains(rec.Header().Get("Cache-Control"), tt.cache) {
+				t.Fatalf("Cache-Control %q", rec.Header().Get("Cache-Control"))
+			}
+			if tt.status == 200 && strings.Contains(tt.contains, "KPI Pulse") && !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'self'") {
+				t.Fatal("dashboard without CSP")
+			}
+		})
+	}
+}
+
+func TestErrorShape(t *testing.T) {
+	s, _, _ := newTestServer(t, nil)
+	tests := []struct {
+		method, target, body string
+		status               int
+		code, message        string
+	}{
+		{"GET", "/api/incidents/INC-9999", "", 404, "not_found", "incident not found"},
+		{"GET", "/api/incidents?state=weird", "", 400, "bad_request", "state: want active, open, acknowledged or resolved"},
+		{"DELETE", "/api/kpis", "", 405, "method_not_allowed", "method not allowed"},
+		{"POST", "/api/ingest", "{bad json", 400, "bad_request", "line 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
+			rec := do(s.Handler(), tt.method, tt.target, tt.body)
+			var e ErrorBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || rec.Code != tt.status {
+				t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+			}
+			if e.Error.Code != tt.code || !strings.Contains(e.Error.Message, tt.message) || e.RequestID == "" || e.RequestID != rec.Header().Get("X-Request-ID") {
+				t.Fatalf("%+v (header %q)", e, rec.Header().Get("X-Request-ID"))
+			}
+		})
+	}
+}

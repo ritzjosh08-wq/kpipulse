@@ -72,7 +72,9 @@ func New(opts Options) *Server {
 	s.routes()
 	isStream := func(r *http.Request) bool { return r.URL.Path == "/api/stream" }
 	protected := func(r *http.Request) bool {
-		return strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/version" || r.URL.Path == "/metrics" || strings.HasPrefix(r.URL.Path, "/debug/")
+		return strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/version" ||
+			r.URL.Path == "/metrics" && !(opts.Static != nil && wantsHTML(r)) ||
+			strings.HasPrefix(r.URL.Path, "/debug/")
 	}
 	limited := func(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, "/api/") && !isStream(r) }
 	sc := opts.Config.Server
@@ -120,27 +122,26 @@ func (s *Server) routes() {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
+	var app *spa
+	if s.opts.Static != nil {
+		app = newSPA(s.opts.Static)
+	}
 	if s.opts.Metrics != nil {
-		m.Handle("GET /metrics", s.opts.Metrics)
+		m.Handle("GET /metrics", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if app != nil && wantsHTML(r) {
+				app.serveIndex(w, r)
+				return
+			}
+			s.opts.Metrics.ServeHTTP(w, r)
+		}))
 	}
 	if s.opts.Pprof != nil {
 		m.Handle("/debug/pprof/", s.opts.Pprof)
 	}
-	if s.opts.Static != nil {
-		files := http.FileServer(http.FS(s.opts.Static))
+	if app != nil {
 		// "/" rather than "GET /": a method-specific root would conflict
 		// with the "/api/" catch-all.
-		m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				w.Header().Set("Allow", "GET, HEAD")
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-				w.Header().Set("Cache-Control", "no-cache")
-			}
-			files.ServeHTTP(w, r)
-		}))
+		m.Handle("/", app)
 	}
 }
 
@@ -461,7 +462,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, grace time.Duration
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		http.Error(w, `{"error":"encoding failed"}`, http.StatusInternalServerError)
+		http.Error(w, `{"error":{"code":"internal","message":"encoding failed"}}`, http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -469,8 +470,53 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Write(append(b, '\n'))
 }
 
+// ErrorBody is the JSON shape of every API error:
+//
+//	{"error":{"code":"not_found","message":"incident not found"},"request_id":"5f2c…"}
+//
+// code is stable and machine-readable; message is for people; request_id
+// matches the X-Request-ID header and the server log line.
+type ErrorBody struct {
+	Error     ErrorDetail `json:"error"`
+	RequestID string      `json:"request_id,omitempty"`
+}
+
+// ErrorDetail is the error inside an ErrorBody.
+type ErrorDetail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// ErrorCode maps an HTTP status to the error code clients switch on.
+func ErrorCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "bad_request"
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusMethodNotAllowed:
+		return "method_not_allowed"
+	case http.StatusConflict:
+		return "conflict"
+	case http.StatusRequestEntityTooLarge:
+		return "payload_too_large"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	case http.StatusServiceUnavailable:
+		return "unavailable"
+	}
+	if status >= 500 {
+		return "internal"
+	}
+	return "error"
+}
+
 func writeError(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg, "request_id": RequestIDFrom(r.Context())})
+	writeJSON(w, status, ErrorBody{Error: ErrorDetail{Code: ErrorCode(status), Message: msg}, RequestID: RequestIDFrom(r.Context())})
 }
 
 // parseTime accepts RFC 3339 or unix seconds; "" is the zero time.

@@ -1,4 +1,6 @@
-// Package web embeds the dashboard so the binary is fully self-contained.
+// Package web embeds the dashboard so the binary is fully self-contained:
+// index.html, the CSS design system, vanilla ES modules, the self-hosted
+// Inter font and the favicon. There is no build step.
 package web
 
 import (
@@ -7,17 +9,12 @@ import (
 	"net/http"
 )
 
-//go:embed static
+//go:embed index.html manifest.webmanifest css js assets
 var files embed.FS
 
-// FS returns the dashboard files rooted at the static directory.
-func FS() fs.FS {
-	sub, err := fs.Sub(files, "static")
-	if err != nil {
-		panic(err) // "static" is embedded at compile time; cannot fail
-	}
-	return sub
-}
+// FS returns the dashboard files; index.html is at the root.
+func FS() fs.FS { return files }
 
-// Handler serves the dashboard.
+// Handler serves the dashboard files as they are (no SPA fallback; the API
+// server adds that).
 func Handler() http.Handler { return http.FileServer(http.FS(FS())) }

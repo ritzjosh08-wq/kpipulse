@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -51,6 +52,16 @@ type AppOptions struct {
 	Logger  *slog.Logger
 	Now     func() time.Time
 	Pprof   http.Handler
+	// Web overrides the embedded dashboard, e.g. os.DirFS("web") while
+	// developing the UI so a browser reload picks up edits.
+	Web fs.FS
+}
+
+func webFS(override fs.FS) fs.FS {
+	if override != nil {
+		return override
+	}
+	return web.FS()
 }
 
 // NewApp builds and recovers the application: it loads the newest
@@ -105,7 +116,7 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 	a.bindMetrics(o.Version)
 	a.Server = api.New(api.Options{
 		Config: cfg, Store: st, Alerts: a.Alerts, Ingest: a.Pipe, Ready: a.Pipe.Ready, Hub: a.Hub,
-		Metrics: a.metricsHandler(), Pprof: o.Pprof, Static: web.FS(), Logger: o.Logger, Version: o.Version,
+		Metrics: a.metricsHandler(), Pprof: o.Pprof, Static: webFS(o.Web), Logger: o.Logger, Version: o.Version,
 	})
 	return a, nil
 }

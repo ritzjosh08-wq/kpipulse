@@ -15,6 +15,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -46,6 +47,7 @@ type options struct {
 	pprof    bool
 	logLevel slog.Level
 	logJSON  bool
+	webDir   string
 }
 
 // parseFlags loads the config file named by -config and applies flag
@@ -66,6 +68,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	logJSON := fs.Bool("log-json", false, "log as JSON instead of text")
 	check := fs.Bool("check", false, "validate the configuration and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
+	webDir := fs.String("web-dir", "", "serve the dashboard from this directory instead of the embedded copy (UI development)")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -100,7 +103,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	if err := lvl.UnmarshalText([]byte(strings.ToUpper(*level))); err != nil {
 		return options{}, fmt.Errorf("log-level: %w", err)
 	}
-	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, pprof: cfg.Server.Pprof, logLevel: lvl, logJSON: *logJSON}, nil
+	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, pprof: cfg.Server.Pprof, logLevel: lvl, logJSON: *logJSON, webDir: *webDir}, nil
 }
 
 func newLogger(w io.Writer, o options) *slog.Logger {
@@ -132,6 +135,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	log := newLogger(stderr, opts)
 	ao := AppOptions{Version: version, Logger: log}
+	if opts.webDir != "" {
+		if _, err := os.Stat(filepath.Join(opts.webDir, "index.html")); err != nil {
+			return fmt.Errorf("-web-dir: %w", err)
+		}
+		ao.Web = os.DirFS(opts.webDir)
+	}
 	if opts.pprof {
 		ao.Pprof = pprofMux()
 	}
