@@ -51,6 +51,11 @@ export class TimeSeriesChart {
 
   /** setData replaces the points: {points, from, to, incidents: [{from, to}]}. */
   setData({ points, from, to, incidents = [] }, { animate = false } = {}) {
+    // A series that never goes negative (counts, money) gets its band
+    // floored at zero: "between −6 and 18 errors" reads as a bug.
+    if (points.length && points.every((p) => !(p.v < 0))) {
+      for (const p of points) if (p.lo < 0) p.lo = 0;
+    }
     this.pts = points;
     this.incidents = incidents;
     this.domain = { from, to };
@@ -63,6 +68,23 @@ export class TimeSeriesChart {
   destroy() {
     this.ro.disconnect();
     cancelAnimationFrame(this.anim);
+  }
+
+  /**
+   * refine swaps in full-resolution points for a zoomed window when the
+   * chart was given fetchRange(from, to) → Promise<points>: long ranges
+   * arrive downsampled, so zooming fetches the detail.
+   */
+  async refine(from, to) {
+    if (!this.o.fetchRange) return;
+    const seq = (this.refineSeq = (this.refineSeq || 0) + 1);
+    try {
+      const fine = await this.o.fetchRange(from, to);
+      if (seq !== this.refineSeq || !this.zoom || !fine.length) return;
+      this.pts = [...this.pts.filter((p) => p.t < fine[0].t), ...fine, ...this.pts.filter((p) => p.t > fine[fine.length - 1].t)];
+      this.updateTable();
+      this.draw();
+    } catch { /* keep the coarse points */ }
   }
 
   resetZoom() {
@@ -243,6 +265,7 @@ export class TimeSeriesChart {
       if (this.o.onZoom) this.o.onZoom(this.zoom);
       if (!reducedMotion() && this.view) this.tween();
       else this.draw();
+      this.refine(from, to);
     });
     svg.addEventListener("dblclick", () => this.resetZoom());
   }
