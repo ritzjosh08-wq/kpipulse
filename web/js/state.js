@@ -30,6 +30,7 @@ export const RANGES = ["15m", "1h", "6h", "24h", "7d"];
 
 export const state = {
   version: "",
+  publicMode: false, // hosted demo: synthetic data, throttled triggers
   bucketMs: 60000,
   detectors: [],
   kpis: [],

@@ -18,20 +18,25 @@ func TestParseFlags(t *testing.T) {
 	tests := []struct {
 		name     string
 		args     []string
+		env      map[string]string
 		wantAddr string
 		wantData string
 		errSub   string
 	}{
-		{"defaults", nil, ":8080", "", ""},
-		{"file", []string{"-config", cfgFile}, ":7000", "from-file", ""},
-		{"flags win", []string{"-config", cfgFile, "-addr", ":9000", "-data-dir", "d"}, ":9000", "d", ""},
-		{"missing file", []string{"-config", filepath.Join(dir, "none.json")}, "", "", "read config"},
-		{"bad flag", []string{"-nope"}, "", "", "not defined"},
+		{"defaults", nil, nil, ":8080", "", ""},
+		{"file", []string{"-config", cfgFile}, nil, ":7000", "from-file", ""},
+		{"config file from env", nil, map[string]string{"KPIPULSE_CONFIG": cfgFile}, ":7000", "from-file", ""},
+		{"env beats file", []string{"-config", cfgFile}, map[string]string{"KPIPULSE_DATA_DIR": "from-env", "PORT": "10000"}, "0.0.0.0:10000", "from-env", ""},
+		{"flags beat env", []string{"-config", cfgFile, "-addr", ":9000", "-data-dir", "d"}, map[string]string{"KPIPULSE_DATA_DIR": "from-env", "PORT": "10000"}, ":9000", "d", ""},
+		{"bad env", nil, map[string]string{"KPIPULSE_SHARDS": "many"}, "", "", "KPIPULSE_SHARDS"},
+		{"missing file", []string{"-config", filepath.Join(dir, "none.json")}, nil, "", "", "read config"},
+		{"bad flag", []string{"-nope"}, nil, "", "", "not defined"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stderr bytes.Buffer
-			o, err := parseFlags(tt.args, &stderr)
+			lookup := func(k string) (string, bool) { v, ok := tt.env[k]; return v, ok }
+			o, err := parseFlags(tt.args, &stderr, lookup)
 			if tt.errSub != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.errSub) {
 					t.Fatalf("err = %v, want %q", err, tt.errSub)
@@ -43,6 +48,32 @@ func TestParseFlags(t *testing.T) {
 			}
 			if o.cfg.Addr != tt.wantAddr || o.cfg.DataDir != tt.wantData {
 				t.Errorf("addr=%q data=%q", o.cfg.Addr, o.cfg.DataDir)
+			}
+		})
+	}
+}
+
+func TestParseFlagsDemoAndPublic(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		env        map[string]string
+		demo, publ bool
+		rate       float64
+	}{
+		{"off by default", nil, nil, false, false, 100},
+		{"env turns both on", nil, map[string]string{"KPIPULSE_DEMO": "true", "KPIPULSE_PUBLIC_MODE": "true"}, true, true, 20},
+		{"flag beats env", []string{"-demo=false"}, map[string]string{"KPIPULSE_DEMO": "true"}, false, false, 100},
+		{"flags", []string{"-demo", "-public"}, nil, true, true, 20},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o, err := parseFlags(tt.args, &bytes.Buffer{}, func(k string) (string, bool) { v, ok := tt.env[k]; return v, ok })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if o.cfg.Demo.Enabled != tt.demo || o.cfg.Public.Enabled != tt.publ || o.cfg.Server.RateLimit != tt.rate {
+				t.Errorf("demo=%v public=%v rate=%v", o.cfg.Demo.Enabled, o.cfg.Public.Enabled, o.cfg.Server.RateLimit)
 			}
 		})
 	}

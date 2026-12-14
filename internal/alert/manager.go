@@ -64,6 +64,9 @@ type Options struct {
 	OnChange func(kind string, in model.Incident) // incident changed (called with the lock released)
 	Notify   func(Notification)                   // hands notifications to sinks (e.g. Dispatcher.Send)
 	Now      func() time.Time
+	// MaxIncidents bounds memory: once more are kept, the oldest resolved
+	// incidents are dropped. 0 means unlimited.
+	MaxIncidents int
 }
 
 // Manager owns incidents. It is safe for concurrent use: the pipeline sink
@@ -184,6 +187,7 @@ func (m *Manager) attach(metric string, ts time.Time, a *model.Anomaly, rc *mode
 		m.order = append(m.order, in.ID)
 		in.Timeline = append(in.Timeline, model.TimelineEntry{TS: ts, Kind: KindOpened, Message: describe(a)})
 		kind = KindOpened
+		m.trim()
 	} else {
 		in.Timeline = append(in.Timeline, model.TimelineEntry{TS: ts, Kind: "anomaly", Message: describe(a)})
 	}
@@ -457,6 +461,25 @@ func (m *Manager) Restore(incidents []model.Incident) {
 		}
 	}
 	sort.SliceStable(m.order, func(i, j int) bool { return m.incidents[m.order[i]].Start.Before(m.incidents[m.order[j]].Start) })
+}
+
+// trim drops the oldest resolved incidents beyond MaxIncidents. Active
+// ones are never dropped. Callers hold m.mu.
+func (m *Manager) trim() {
+	excess := len(m.order) - m.opts.MaxIncidents
+	if m.opts.MaxIncidents <= 0 || excess <= 0 {
+		return
+	}
+	kept := m.order[:0]
+	for _, id := range m.order {
+		if excess > 0 && !m.incidents[id].Active() {
+			delete(m.incidents, id)
+			excess--
+			continue
+		}
+		kept = append(kept, id)
+	}
+	m.order = kept
 }
 
 // Prune drops resolved incidents that ended before cutoff (retention).

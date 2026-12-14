@@ -2,7 +2,11 @@
 // Events stream with Last-Event-ID resume, health probes and the embedded
 // dashboard, behind a middleware chain:
 //
-//	RequestID -> Logger -> Recover -> CORS -> BearerAuth -> RateLimit -> Gzip -> mux
+//	RequestID -> RealIP -> SecurityHeaders -> Logger -> Recover -> CORS ->
+//	BearerAuth -> RateLimit -> Gzip -> mux
+//
+// In public mode (config.Public) data can only come from the demo
+// generator, incident triggers are throttled and limits are tighter.
 package api
 
 import (
@@ -17,6 +21,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/alert"
@@ -42,6 +48,10 @@ type Options struct {
 	Version   string
 	Heartbeat time.Duration // SSE keep-alive (default 15s)
 	Demo      *demo.Runner  // demo mode controls; nil: /api/demo is 404
+	// Warming reports that the demo is still generating its history;
+	// /readyz answers 503 meanwhile so the UI can show "waking up".
+	Warming func() bool
+	Now     func() time.Time
 }
 
 // Server is the HTTP front end.
@@ -53,6 +63,10 @@ type Server struct {
 	// http.Server.Shutdown does not wait for them.
 	base   context.Context
 	cancel context.CancelFunc
+
+	started  time.Time
+	streams  atomic.Int64  // open /api/stream connections
+	triggers *TriggerGuard // public mode only
 }
 
 // New builds the server and its routes.
@@ -69,7 +83,16 @@ func New(opts Options) *Server {
 	if opts.Hub == nil {
 		opts.Hub = NewHub(512)
 	}
-	s := &Server{opts: opts, mux: http.NewServeMux()}
+	if opts.Warming == nil {
+		opts.Warming = func() bool { return false }
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	s := &Server{opts: opts, mux: http.NewServeMux(), started: opts.Now()}
+	if pc := opts.Config.Public; pc.Enabled {
+		s.triggers = NewTriggerGuard(pc.TriggerCooldown.D(), pc.TriggerPerHour, opts.Now)
+	}
 	s.base, s.cancel = context.WithCancel(context.Background())
 	s.routes()
 	isStream := func(r *http.Request) bool { return r.URL.Path == "/api/stream" }
@@ -82,6 +105,8 @@ func New(opts Options) *Server {
 	sc := opts.Config.Server
 	s.h = Chain(s.mux,
 		RequestID(),
+		RealIP(sc.TrustProxy),
+		SecurityHeaders(),
 		Logger(opts.Logger),
 		Recover(opts.Logger),
 		CORS(sc.CORSOrigins),
@@ -100,7 +125,11 @@ func (s *Server) Hub() *Hub { return s.opts.Hub }
 
 func (s *Server) routes() {
 	m := s.mux
-	m.Handle("POST /api/ingest", ingest.Handler(s.opts.Ingest))
+	if s.public() {
+		m.HandleFunc("POST /api/ingest", s.forbidden("ingestion is disabled on the public demo: data comes from the built-in generator"))
+	} else {
+		m.Handle("POST /api/ingest", ingest.Handler(s.opts.Ingest))
+	}
 	m.HandleFunc("GET /api/kpis", s.listKPIs)
 	m.HandleFunc("GET /api/kpis/{name}", s.getKPI)
 	m.HandleFunc("GET /api/kpis/{name}/series", s.getSeries)
@@ -113,23 +142,17 @@ func (s *Server) routes() {
 	if s.opts.Demo != nil {
 		m.HandleFunc("GET /api/demo", s.demoStatus)
 		m.HandleFunc("POST /api/demo/start", s.demoStart)
-		m.HandleFunc("POST /api/demo/stop", s.demoStop)
+		if s.public() {
+			m.HandleFunc("POST /api/demo/stop", s.forbidden("the public demo cannot be stopped"))
+		} else {
+			m.HandleFunc("POST /api/demo/stop", s.demoStop)
+		}
 		m.HandleFunc("POST /api/demo/incident", s.demoIncident)
 	}
-	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"version": s.opts.Version})
-	})
+	m.HandleFunc("GET /api/version", s.version)
 	m.HandleFunc("/api/", s.notFound)
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if !s.opts.Ready() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-	})
+	m.HandleFunc("GET /healthz", s.healthz)
+	m.HandleFunc("GET /readyz", s.readyz)
 	var app *spa
 	if s.opts.Static != nil {
 		app = newSPA(s.opts.Static)
@@ -380,9 +403,39 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
+	if max := s.opts.Config.Server.MaxStreamClients; max > 0 {
+		if n := s.streams.Add(1); n > int64(max) {
+			s.streams.Add(-1)
+			w.Header().Set("Retry-After", "30")
+			writeError(w, r, http.StatusServiceUnavailable, "too many live viewers right now; retry shortly")
+			return
+		}
+		defer s.streams.Add(-1)
+	}
 	hub := s.opts.Hub
 	ch, unsubscribe := hub.Subscribe(256)
 	defer unsubscribe()
+	// A client that stops reading would block a write forever, and with it
+	// shutdown: every write gets a deadline, and shutdown expires it.
+	// The mutex keeps a late extend from undoing shutdown's expiry.
+	rc := http.NewResponseController(w)
+	var dl sync.Mutex
+	closing := false
+	stopUnblock := context.AfterFunc(s.base, func() {
+		dl.Lock()
+		closing = true
+		_ = rc.SetWriteDeadline(time.Now())
+		dl.Unlock()
+	})
+	defer stopUnblock()
+	extend := func() {
+		dl.Lock()
+		if !closing {
+			_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+		}
+		dl.Unlock()
+	}
+	extend()
 
 	last := r.Header.Get("Last-Event-ID")
 	if last == "" {
@@ -429,6 +482,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			if m.ID <= sent {
 				continue
 			}
+			extend()
 			if !send(m) {
 				return
 			}
@@ -442,6 +496,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			flusher.Flush()
 		case <-beat.C:
+			extend()
 			fmt.Fprintf(w, "event: heartbeat\ndata: {\"ts\":%q}\n\n", time.Now().UTC().Format(time.RFC3339))
 			flusher.Flush()
 		}
@@ -452,6 +507,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 // gracefully: SSE streams end first, in-flight requests get grace to
 // finish.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, grace time.Duration) error {
+	// http.Server.Shutdown only counts a connection that has not sent a
+	// request yet as idle after 5 seconds; browsers open such connections
+	// speculatively. Track them and close them at shutdown instead.
+	var mu sync.Mutex
+	fresh := map[net.Conn]struct{}{}
 	srv := &http.Server{
 		Handler:           s.h,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -459,6 +519,15 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, grace time.Duration
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(s.opts.Logger.Handler(), slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return s.base },
+		ConnState: func(c net.Conn, st http.ConnState) {
+			mu.Lock()
+			if st == http.StateNew {
+				fresh[c] = struct{}{}
+			} else {
+				delete(fresh, c)
+			}
+			mu.Unlock()
+		},
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -470,8 +539,25 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, grace time.Duration
 	s.cancel()
 	sctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
+	go func() {
+		// let in-flight request headers arrive, then drop silent connections
+		t := time.NewTimer(min(grace/4, 250*time.Millisecond))
+		defer t.Stop()
+		select {
+		case <-sctx.Done():
+		case <-t.C:
+		}
+		mu.Lock()
+		for c := range fresh {
+			_ = c.Close()
+		}
+		mu.Unlock()
+	}()
 	if err := srv.Shutdown(sctx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+		// grace is over: drop whatever is still open rather than overrun
+		// the platform's kill timeout
+		s.opts.Logger.Warn("forcing connections closed after grace period", "grace", grace, "err", err)
+		_ = srv.Close()
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -606,6 +692,13 @@ func (s *Server) demoIncident(w http.ResponseWriter, r *http.Request) {
 	if req.Scenario == "" {
 		req.Scenario = "payment-outage"
 	}
+	if s.triggers != nil {
+		if ok, retry, why := s.triggers.Allow(clientIP(r)); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+			writeError(w, r, http.StatusTooManyRequests, "public demo: "+why)
+			return
+		}
+	}
 	inc, err := s.opts.Demo.Trigger(req.Scenario)
 	switch {
 	case errors.Is(err, demo.ErrNotRunning):
@@ -616,4 +709,64 @@ func (s *Server) demoIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, inc)
+}
+
+func (s *Server) public() bool { return s.opts.Config.Public.Enabled }
+
+// forbidden answers 403 with msg, for endpoints public mode switches off.
+func (s *Server) forbidden(msg string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { writeError(w, r, http.StatusForbidden, msg) }
+}
+
+// buildInfo is GET /api/version: what the dashboard needs to know about
+// this server before it renders (public banner, demo controls).
+type buildInfo struct {
+	Version string `json:"version"`
+	Public  bool   `json:"public_mode"`
+	Demo    bool   `json:"demo_available"`
+}
+
+func (s *Server) version(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, buildInfo{Version: s.opts.Version, Public: s.public(), Demo: s.opts.Demo != nil})
+}
+
+// healthz is liveness: the process serves HTTP.
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": s.opts.Version,
+		"uptime_seconds": int(s.opts.Now().Sub(s.started).Seconds())})
+}
+
+// readyz is readiness: the pipeline runs and, in demo mode, the generated
+// history is in, so charts are not empty. 503 otherwise, with the reason.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	pipeline, warming := s.opts.Ready(), s.opts.Warming()
+	body := map[string]any{"pipeline": "stopped", "detectors": "warm", "status": "ready"}
+	if pipeline {
+		body["pipeline"] = "running"
+	}
+	if warming {
+		body["detectors"] = "warming"
+	}
+	if s.opts.Demo != nil {
+		st := s.opts.Demo.Status()
+		switch {
+		case st.WarmingUp:
+			body["demo"] = "backfilling"
+		case st.Running:
+			body["demo"] = "live"
+		default:
+			body["demo"] = "off"
+		}
+	}
+	code := http.StatusOK
+	switch {
+	case !pipeline:
+		body["status"], code = "not ready", http.StatusServiceUnavailable
+	case warming:
+		body["status"], code = "warming", http.StatusServiceUnavailable
+	}
+	if code != http.StatusOK {
+		w.Header().Set("Retry-After", "2")
+	}
+	writeJSON(w, code, body)
 }

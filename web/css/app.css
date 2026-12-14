@@ -676,3 +676,20 @@ dialog[open] { animation: dialog-in var(--duration-base) var(--ease-out); }
 @container (max-width: 619.98px) { .rc-seg .col-surprise { display: none; } }
 @container (max-width: 459.98px) { .rc-seg .col-exp { display: none; } }
 .rc-seg .share-bar .track { width: 48px; }
+
+/* ---------- public demo banner and cold-start state ---------- */
+.public-banner { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-3) var(--space-6) 0; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border: 1px solid var(--accent-border); background: var(--accent-soft); border-radius: var(--radius-md); font-size: var(--text-sm); color: var(--text); }
+.public-banner[hidden] { display: none; }
+.public-banner > .icon { color: var(--accent-text, var(--accent)); flex: none; }
+.public-banner p { flex: 1; margin: 0; }
+.public-banner a { color: var(--accent-text, var(--accent)); }
+.waking { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--bg); }
+.waking[hidden] { display: none; }
+.waking-card { text-align: center; max-width: 28rem; padding: var(--space-6); }
+.waking-card h2 { font-size: var(--text-xl); margin: var(--space-4) 0 var(--space-2); }
+.waking-card p { color: var(--text-muted); margin: 0; }
+.waking-pulse { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text, var(--accent)); animation: waking 1.6s ease-in-out infinite; }
+.waking-pulse .icon { width: 28px; height: 28px; }
+@keyframes waking { 50% { transform: scale(1.08); opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .waking-pulse { animation: none; } }
+@media (max-width: 767.98px) { .public-banner { margin: var(--space-2) var(--space-3) 0; } }

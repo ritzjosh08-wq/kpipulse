@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -438,5 +439,42 @@ func TestResolveStampWithSkewedMetrics(t *testing.T) {
 	want := at(m.cfg.ResolveAfter) // quiet since the anomaly at minute 0
 	if in.State != model.StateResolved || !last.TS.Equal(want) {
 		t.Fatalf("state %s, resolved at %v, want %v", in.State, last.TS, want)
+	}
+}
+
+func TestMaxIncidents(t *testing.T) {
+	tests := []struct {
+		name     string
+		max      int
+		resolve  int // incidents resolved before the last one opens
+		opened   int
+		wantKept int
+		wantGone string
+	}{
+		{"unlimited", 0, 5, 5, 5, ""},
+		{"drops oldest resolved", 3, 4, 5, 3, "INC-0001"},
+		{"never drops active", 2, 0, 4, 4, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := at(0)
+			m := NewManager(config.AlertConfig{ResolveAfter: 3}, Options{Step: time.Minute, MaxIncidents: tt.max, Now: func() time.Time { return now }})
+			for i := 0; i < tt.opened; i++ {
+				m.Observe("revenue", at(i*20), anomaly("revenue", model.SeverityWarning, -5), nil)
+				if i < tt.resolve {
+					id := fmt.Sprintf("INC-%04d", i+1)
+					if _, err := m.Resolve(id, "test"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			got := m.List("", 0)
+			if len(got) != tt.wantKept {
+				t.Fatalf("kept %d incidents, want %d", len(got), tt.wantKept)
+			}
+			if _, ok := m.Get(tt.wantGone); tt.wantGone != "" && ok {
+				t.Errorf("%s should have been dropped", tt.wantGone)
+			}
+		})
 	}
 }

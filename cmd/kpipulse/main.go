@@ -44,35 +44,49 @@ type options struct {
 	replay   string
 	speed    float64
 	stream   string
-	pprof    bool
 	logLevel slog.Level
 	logJSON  bool
 	webDir   string
-	demo     bool
-	demoRate float64
 }
 
-// parseFlags loads the config file named by -config and applies flag
-// overrides on top of it. Flags win over the file, which wins over
-// defaults.
-func parseFlags(args []string, stderr io.Writer) (options, error) {
+// parseFlags layers the configuration: defaults, then the JSON file named
+// by -config (or KPIPULSE_CONFIG), then KPIPULSE_* environment variables
+// (and PORT), then flags the user actually passed. lookup is os.LookupEnv
+// outside tests.
+func parseFlags(args []string, stderr io.Writer, lookup func(string) (string, bool)) (options, error) {
+	getenv := func(k, def string) string {
+		if v, ok := lookup(k); ok {
+			return v
+		}
+		return def
+	}
 	fs := flag.NewFlagSet("kpipulse", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	file := fs.String("config", os.Getenv("KPIPULSE_CONFIG"), "JSON config file (env KPIPULSE_CONFIG)")
-	addr := fs.String("addr", "", "listen address (overrides config)")
-	dataDir := fs.String("data-dir", "", "directory for WAL and snapshots (overrides config; empty keeps state in memory)")
+	file := fs.String("config", getenv("KPIPULSE_CONFIG", ""), "JSON config file (env KPIPULSE_CONFIG)")
+	addr := fs.String("addr", "", "listen address (default :8080; env KPIPULSE_ADDR, or PORT for 0.0.0.0:$PORT)")
+	dataDir := fs.String("data-dir", "", "directory for WAL and snapshots; empty keeps state in memory (env KPIPULSE_DATA_DIR)")
 	replay := fs.String("replay", "", "replay a CSV file (ts,metric,value,dims...) into the pipeline")
 	speed := fs.String("speed", "max", "replay speed, e.g. 10x, or max")
 	stream := fs.String("stream", "", "read an NDJSON stream from tcp://host:port or an http(s) URL")
-	pprofOn := fs.Bool("pprof", false, "serve net/http/pprof at /debug/pprof/")
-	token := fs.String("auth-token", os.Getenv("KPIPULSE_AUTH_TOKEN"), "bearer token for /api and /metrics (env KPIPULSE_AUTH_TOKEN)")
-	level := fs.String("log-level", "info", "debug, info, warn or error")
-	logJSON := fs.Bool("log-json", false, "log as JSON instead of text")
+	pprofOn := fs.Bool("pprof", false, "serve net/http/pprof at /debug/pprof/ (env KPIPULSE_PPROF)")
+	token := fs.String("auth-token", "", "bearer token for /api and /metrics (env KPIPULSE_AUTH_TOKEN)")
+	level := fs.String("log-level", getenv("KPIPULSE_LOG_LEVEL", "info"), "debug, info, warn or error (env KPIPULSE_LOG_LEVEL)")
+	logJSON := fs.Bool("log-json", getenv("KPIPULSE_LOG_JSON", "") == "true", "log as JSON instead of text (env KPIPULSE_LOG_JSON)")
 	check := fs.Bool("check", false, "validate the configuration and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
-	demoOn := fs.Bool("demo", false, "start the built-in demo shop: 6 KPIs with 26h of history, then live data at -demo-speed")
-	demoSpeed := fs.Float64("demo-speed", 30, "demo time compression: simulated minutes per real minute")
+	demoOn := fs.Bool("demo", false, "start the built-in demo shop: 6 KPIs with 26h of history, then live data (env KPIPULSE_DEMO)")
+	demoSpeed := fs.Float64("demo-speed", 30, "demo time compression: simulated minutes per real minute (env KPIPULSE_DEMO_SPEED)")
+	public := fs.Bool("public", false, "public demo mode: synthetic data only, throttled triggers, stricter limits (env KPIPULSE_PUBLIC_MODE)")
 	webDir := fs.String("web-dir", "", "serve the dashboard from this directory instead of the embedded copy (UI development)")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: kpipulse [flags]\n\nPrecedence: flag > environment > config file > default.\n\nFlags:\n")
+		fs.PrintDefaults()
+		fmt.Fprintf(stderr, "\nEnvironment:\n")
+		for _, e := range config.EnvNames() {
+			fmt.Fprintf(stderr, "  %-32s %s\n", e[0], e[1])
+		}
+		fmt.Fprintf(stderr, "  %-32s %s\n", "ANTHROPIC_API_KEY", "enables AI incident summaries (secret; never logged)")
+	}
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -84,20 +98,35 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	if err != nil {
 		return options{}, err
 	}
-	if *addr != "" {
+	if err := config.ApplyEnv(&cfg, lookup); err != nil {
+		return options{}, fmt.Errorf("environment: %w", err)
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["addr"] {
 		cfg.Addr = *addr
 	}
-	if *dataDir != "" {
+	if set["data-dir"] {
 		cfg.DataDir = *dataDir
 	}
-	if *token != "" {
+	if set["auth-token"] {
 		cfg.Server.AuthToken = *token
 	}
-	if *pprofOn {
-		cfg.Server.Pprof = true
+	if set["pprof"] {
+		cfg.Server.Pprof = *pprofOn
 	}
+	if set["demo"] {
+		cfg.Demo.Enabled = *demoOn
+	}
+	if set["demo-speed"] {
+		cfg.Demo.Speed = *demoSpeed
+	}
+	if set["public"] {
+		cfg.Public.Enabled = *public
+	}
+	cfg.ApplyPublic()
 	if err := cfg.Validate(); err != nil {
-		return options{}, fmt.Errorf("after flag overrides: %w", err)
+		return options{}, fmt.Errorf("after environment and flag overrides: %w", err)
 	}
 	sp, err := ingest.ParseSpeed(*speed)
 	if err != nil {
@@ -107,7 +136,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	if err := lvl.UnmarshalText([]byte(strings.ToUpper(*level))); err != nil {
 		return options{}, fmt.Errorf("log-level: %w", err)
 	}
-	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, pprof: cfg.Server.Pprof, logLevel: lvl, logJSON: *logJSON, webDir: *webDir, demo: *demoOn, demoRate: *demoSpeed}, nil
+	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, logLevel: lvl, logJSON: *logJSON, webDir: *webDir}, nil
 }
 
 func newLogger(w io.Writer, o options) *slog.Logger {
@@ -129,7 +158,7 @@ func pprofMux() http.Handler {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	opts, err := parseFlags(args, stderr)
+	opts, err := parseFlags(args, stderr, os.LookupEnv)
 	if err != nil {
 		return err
 	}
@@ -138,14 +167,26 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 	log := newLogger(stderr, opts)
-	ao := AppOptions{Version: version, Logger: log, DemoSpeed: opts.demoRate}
+	if opts.cfg.Public.Enabled && opts.cfg.DataDir == "" {
+		// The hosted demo still exercises the WAL, in a directory that
+		// dies with the process: "data resets on restart" stays true even
+		// where the filesystem is persistent.
+		dir, err := os.MkdirTemp("", "kpipulse-")
+		if err != nil {
+			return fmt.Errorf("public mode data dir: %w", err)
+		}
+		defer os.RemoveAll(dir)
+		opts.cfg.DataDir = dir
+	}
+	log.Info("effective config", "version", version, "metrics", len(opts.cfg.Metrics), "config", string(opts.cfg.Redacted()))
+	ao := AppOptions{Version: version, Logger: log, DemoSpeed: opts.cfg.Demo.Speed}
 	if opts.webDir != "" {
 		if _, err := os.Stat(filepath.Join(opts.webDir, "index.html")); err != nil {
 			return fmt.Errorf("-web-dir: %w", err)
 		}
 		ao.Web = os.DirFS(opts.webDir)
 	}
-	if opts.pprof {
+	if opts.cfg.Server.Pprof {
 		ao.Pprof = pprofMux()
 	}
 	app, err := NewApp(opts.cfg, ao)
@@ -156,5 +197,5 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return app.Run(ctx, ln, RunOptions{Replay: opts.replay, ReplaySpeed: opts.speed, Stream: opts.stream, Demo: opts.demo})
+	return app.Run(ctx, ln, RunOptions{Replay: opts.replay, ReplaySpeed: opts.speed, Stream: opts.stream, Demo: opts.cfg.Demo.Enabled})
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"time"
 
@@ -97,7 +98,7 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 	}
 	a.Disp = alert.NewDispatcher(sinks, 256, o.Logger)
 	a.Alerts = alert.NewManager(cfg.Alerts, alert.Options{
-		Step: cfg.Bucket.D(), Now: o.Now, Notify: a.Disp.Send,
+		Step: cfg.Bucket.D(), Now: o.Now, Notify: a.Disp.Send, MaxIncidents: cfg.MaxIncidents,
 		OnChange: func(kind string, in model.Incident) {
 			if err := st.AppendIncident(in); err != nil {
 				a.log.Error("wal: incident", "err", err)
@@ -134,7 +135,7 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 	a.Server = api.New(api.Options{
 		Config: cfg, Store: st, Alerts: a.Alerts, Ingest: a.Pipe, Ready: a.Pipe.Ready, Hub: a.Hub,
 		Metrics: a.metricsHandler(), Pprof: o.Pprof, Static: webFS(o.Web), Logger: o.Logger, Version: o.Version,
-		Demo: a.Demo,
+		Demo: a.Demo, Warming: a.Demo.WarmingUp,
 	})
 	return a, nil
 }
@@ -368,12 +369,17 @@ type RunOptions struct {
 	ReplaySpeed float64 // 0: as fast as possible
 	Stream      string  // tcp:// or http(s):// NDJSON source
 	Demo        bool    // start the demo generator
-	Grace       time.Duration
+	// Grace bounds the whole shutdown (default 10s, what platforms such as
+	// Render and Fly.io wait after SIGTERM by default): half for in-flight
+	// HTTP requests, the rest for draining, the final snapshot and
+	// notifications.
+	Grace time.Duration
 }
 
-// Run serves until ctx is cancelled, then shuts down in order: stop the
-// HTTP server and sources, drain the pipeline, write a final snapshot,
-// deliver queued notifications and close the WAL.
+// Run serves until ctx is cancelled, then shuts down in order: close SSE
+// streams and the HTTP server, stop the demo and other sources, drain the
+// pipeline workers, write a final snapshot, deliver queued notifications
+// and flush and close the WAL.
 func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 	if o.Grace <= 0 {
 		o.Grace = 10 * time.Second
@@ -404,6 +410,11 @@ func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 			}
 		}()
 	}
+	bg.Add(1)
+	go func() {
+		defer bg.Done()
+		a.logMemory(ctx, time.Minute)
+	}()
 	bg.Add(1)
 	go func() {
 		defer bg.Done()
@@ -445,7 +456,8 @@ func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 	if o.Demo {
 		a.Demo.Start()
 	}
-	serveErr := a.Server.Serve(ctx, ln, o.Grace)
+	serveErr := a.Server.Serve(ctx, ln, o.Grace/2)
+	deadline := time.Now().Add(o.Grace / 2) // what is left for draining and delivery
 
 	// Shutdown, in dependency order.
 	a.Demo.Stop()
@@ -458,7 +470,7 @@ func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 			a.log.Error("final snapshot failed", "err", err)
 		}
 	}
-	dctx, cancel := context.WithTimeout(context.Background(), o.Grace)
+	dctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	if err := a.Disp.Close(dctx); err != nil {
 		a.log.Warn("undelivered notifications at shutdown", "err", err)
@@ -470,4 +482,23 @@ func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 	}
 	a.log.Info("shutdown complete")
 	return serveErr
+}
+
+// logMemory logs heap use every interval at debug level, so a small free
+// instance's memory can be watched in the platform's log viewer.
+func (a *App) logMemory(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			a.log.Debug("memory", "heap_alloc_mb", m.HeapAlloc>>20, "heap_sys_mb", m.HeapSys>>20, "sys_mb", m.Sys>>20,
+				"gc_runs", m.NumGC, "goroutines", runtime.NumGoroutine(), "stream_clients", a.Hub.Subscribers(),
+				"incidents", len(a.Alerts.List("", 0)))
+		}
+	}
 }

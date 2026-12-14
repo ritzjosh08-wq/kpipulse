@@ -1,6 +1,7 @@
-// Package config loads and validates KPI Pulse configuration: a JSON file
-// with flag overrides. Every problem is reported at once, with the JSON
-// path of the offending field.
+// Package config loads and validates KPI Pulse configuration. Sources are
+// layered, later ones winning: defaults, a JSON file, KPIPULSE_*
+// environment variables (see ApplyEnv), then command-line flags. Every
+// problem is reported at once, with the JSON path of the offending field.
 package config
 
 import (
@@ -37,13 +38,46 @@ type Config struct {
 	QueueSize     int            `json:"queue_size"`
 	RetentionDays int            `json:"retention_days"`
 	SnapshotEvery model.Duration `json:"snapshot_every"`
-	History       int            `json:"history"` // buckets kept in memory per metric
+	History       int            `json:"history"`       // buckets kept in memory per metric
+	MaxIncidents  int            `json:"max_incidents"` // incidents kept; the oldest resolved are dropped beyond it
 
 	Detectors DetectorConfig  `json:"detectors"`
 	RootCause RootCauseConfig `json:"root_cause"`
 	Alerts    AlertConfig     `json:"alerts"`
 	Server    ServerConfig    `json:"server"`
+	Demo      DemoConfig      `json:"demo"`
+	Public    PublicConfig    `json:"public"`
+	LLM       LLMConfig       `json:"llm"`
 	Metrics   []MetricConfig  `json:"metrics"`
+}
+
+// DemoConfig controls the built-in synthetic shop (internal/demo).
+type DemoConfig struct {
+	Enabled bool    `json:"enabled"` // start the generator at boot
+	Speed   float64 `json:"speed"`   // simulated minutes per real minute
+}
+
+// PublicConfig hardens a hosted, anonymous demo. When Enabled, data can
+// only come from the demo generator (POST /api/ingest and stopping the
+// demo are refused), triggering incidents is throttled per client and
+// globally, the API rate limit is RateLimit/Burst instead of the server's,
+// and the UI shows a "public demo" banner.
+type PublicConfig struct {
+	Enabled         bool           `json:"enabled"`
+	TriggerCooldown model.Duration `json:"trigger_cooldown"` // per client between incident triggers
+	TriggerPerHour  int            `json:"trigger_per_hour"` // global cap on incident triggers
+	RateLimit       float64        `json:"rate_limit"`       // API requests/s per client
+	Burst           int            `json:"burst"`
+}
+
+// LLMConfig configures AI incident summaries (internal/summarize). The
+// API key is never part of the config: it is read from ANTHROPIC_API_KEY.
+type LLMConfig struct {
+	Model           string         `json:"model"`
+	Effort          string         `json:"effort"`             // output_config.effort: low, medium, high
+	MaxCallsPerHour int            `json:"max_calls_per_hour"` // global budget
+	Workers         int            `json:"workers"`            // concurrent summary requests
+	Timeout         model.Duration `json:"timeout"`            // per request, retries included
 }
 
 // DetectorConfig tunes the detector suite.
@@ -109,6 +143,14 @@ type ServerConfig struct {
 	Burst       int      `json:"burst"`        // token bucket size
 	CORSOrigins []string `json:"cors_origins"` // allowed origins, "*" for dev
 	Pprof       bool     `json:"pprof"`        // mount /debug/pprof
+	// MaxStreamClients caps concurrent /api/stream connections; extra
+	// clients get 503 with Retry-After. 0 means unlimited.
+	MaxStreamClients int `json:"max_stream_clients"`
+	// TrustProxy takes the client IP for rate limits from the proxy's
+	// headers (Fly-Client-IP, CF-Connecting-IP, else the last
+	// X-Forwarded-For hop) instead of the TCP peer. Enable it only behind a
+	// proxy that sets them, such as Render or Fly.io.
+	TrustProxy bool `json:"trust_proxy"`
 }
 
 // MetricConfig describes one metric.
@@ -133,7 +175,7 @@ func Default() Config {
 	c := Config{
 		Addr: ":8080", Bucket: model.Duration(time.Minute), Lateness: model.Duration(2 * time.Minute),
 		Shards: runtime.GOMAXPROCS(0), QueueSize: 65536, RetentionDays: 7,
-		SnapshotEvery: model.Duration(time.Minute), History: 2880,
+		SnapshotEvery: model.Duration(time.Minute), History: 2880, MaxIncidents: 500,
 	}
 	c.Detectors.Default = []string{DetectorEWMA, DetectorRobustZ, DetectorSeasonal, DetectorCUSUM}
 	c.Detectors.Weights = map[string]float64{DetectorEWMA: 1, DetectorRobustZ: 1, DetectorSeasonal: 1.5, DetectorCUSUM: 0.75}
@@ -150,7 +192,10 @@ func Default() Config {
 	c.RootCause = RootCauseConfig{MaxDepth: 2, MaxSegments: 5, MaxLag: 10, Window: 60, Baseline: 30}
 	c.Alerts.ResolveAfter = 5
 	c.Alerts.Rules = []AlertRule{{Name: "default", Metric: "*", MinSeverity: model.SeverityWarning, For: 2, Cooldown: model.Duration(10 * time.Minute)}}
-	c.Server = ServerConfig{RateLimit: 100, Burst: 200}
+	c.Server = ServerConfig{RateLimit: 100, Burst: 200, MaxStreamClients: 200}
+	c.Demo = DemoConfig{Speed: 30}
+	c.Public = PublicConfig{TriggerCooldown: model.Duration(time.Minute), TriggerPerHour: 30, RateLimit: 20, Burst: 60}
+	c.LLM = LLMConfig{Model: "claude-opus-5-5", Effort: "low", MaxCallsPerHour: 30, Workers: 2, Timeout: model.Duration(15 * time.Second)}
 	// The default KPIs are those of the built-in demo shop (internal/demo);
 	// each lists the others as related so root cause can correlate them.
 	related := []string{"revenue", "orders", "conversion_rate", "signups", "checkout_errors", "p95_latency_ms"}
@@ -318,6 +363,29 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.RateLimit < 0 {
 		bad("server.rate_limit", "must not be negative")
+	}
+	if c.Server.MaxStreamClients < 0 {
+		bad("server.max_stream_clients", "must not be negative")
+	}
+	if c.MaxIncidents < 1 {
+		bad("max_incidents", "must be at least 1")
+	}
+	if c.Demo.Speed <= 0 {
+		bad("demo.speed", "must be positive")
+	}
+	if p := c.Public; p.TriggerCooldown < 0 || p.TriggerPerHour < 0 || p.RateLimit < 0 || p.Burst < 0 {
+		bad("public", "trigger_cooldown, trigger_per_hour, rate_limit and burst must not be negative")
+	}
+	switch c.LLM.Effort {
+	case "low", "medium", "high", "xhigh", "max":
+	default:
+		bad("llm.effort", "want low, medium, high, xhigh or max, got %q", c.LLM.Effort)
+	}
+	if c.LLM.Model == "" {
+		bad("llm.model", "is required")
+	}
+	if c.LLM.MaxCallsPerHour < 0 || c.LLM.Workers < 1 || c.LLM.Timeout.D() < time.Second {
+		bad("llm", "need max_calls_per_hour >= 0, workers >= 1 and timeout >= 1s")
 	}
 	seen := map[string]bool{}
 	for i, m := range c.Metrics {

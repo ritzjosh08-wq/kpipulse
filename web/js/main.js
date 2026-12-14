@@ -177,6 +177,46 @@ async function triggerDemo() {
   }
 }
 
+/* ---------- public demo and cold starts ---------- */
+const BANNER_KEY = "kp.publicBanner";
+function paintPublicBanner(info) {
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem(BANNER_KEY) === "dismissed"; } catch { /* storage disabled */ }
+  $("public-banner").hidden = !(info && info.public_mode) || dismissed;
+}
+function initPublicBanner() {
+  $("public-banner-close").addEventListener("click", () => {
+    try { sessionStorage.setItem(BANNER_KEY, "dismissed"); } catch { /* storage disabled */ }
+    $("public-banner").hidden = true;
+  });
+}
+
+// waitReady resolves once /readyz says the pipeline runs and the demo's
+// history is in. A free instance that was asleep may take a moment, so
+// until then a "waking up" card replaces the empty dashboard.
+async function waitReady() {
+  const detail = $("waking-detail");
+  let shown = false;
+  for (let attempt = 0; ; attempt++) {
+    let body = null, ok = false;
+    try {
+      const res = await fetch("/readyz", { headers: { Accept: "application/json" }, cache: "no-store" });
+      ok = res.ok;
+      body = await res.json().catch(() => null);
+    } catch { /* server not up yet */ }
+    if (ok) break;
+    if (!shown) { $("waking").hidden = false; shown = true; }
+    detail.textContent = !body ? "Reaching the server…"
+      : body.demo === "backfilling" ? "Generating 26 hours of history so the detectors have a baseline…"
+      : "Starting the detection pipeline…";
+    await new Promise((r) => setTimeout(r, Math.min(500 * (attempt + 1), 2000)));
+  }
+  if (shown) {
+    $("waking").hidden = true;
+    announce("Demo is ready.");
+  }
+}
+
 /* ---------- boot ---------- */
 function init() {
   applyThemeButton();
@@ -224,10 +264,19 @@ function init() {
   on("kpis", refreshChrome);
   on("incidents", refreshChrome);
 
-  startRouter();
-  Promise.all([loadKPIs(), loadIncidents()]).then(connect);
-  api("/api/version").then((v) => { state.version = v.version; paintVersion(); }).catch(() => {});
-  loadDemo();
+  initPublicBanner();
+  api("/api/version").then((v) => {
+    state.version = v.version;
+    state.publicMode = !!v.public_mode;
+    paintVersion();
+    paintPublicBanner(v);
+    emit("info", v);
+  }).catch(() => {});
+  waitReady().then(() => {
+    startRouter();
+    Promise.all([loadKPIs(), loadIncidents()]).then(connect);
+    loadDemo();
+  });
   // relative times ("4 min ago") stay fresh
   setInterval(() => emit("tick", relTime), 30000);
 }

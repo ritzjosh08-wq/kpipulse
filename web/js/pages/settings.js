@@ -83,7 +83,9 @@ export default {
         sw.disabled = trig.disabled = scn.disabled = true;
         return;
       }
-      sw.disabled = busy;
+      // the public demo keeps the generator on for everyone
+      sw.disabled = busy || (state.publicMode && d.running);
+      sw.title = state.publicMode && d.running ? "The public demo stays on" : "";
       sw.checked = d.running;
       $("demo-speed").textContent = d.speed;
       $("demo-state").innerHTML = d.warming_up ? `<span class="badge warning">Warming up</span>`
@@ -131,7 +133,8 @@ export default {
         state.demo = await api("/api/demo");
         emit("demo", state.demo);
       } catch (err) {
-        toast({ title: "Could not trigger the incident", body: err.message, tone: "error" });
+        const wait = err.status === 429 ? " Someone may already have one running: watch the Overview." : "";
+        toast({ title: "Could not trigger the incident", body: err.message + "." + wait, tone: err.status === 429 ? "warning" : "error" });
       } finally {
         busy = false; renderDemo();
       }
