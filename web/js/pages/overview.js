@@ -47,7 +47,7 @@ export default {
       <div class="page-head">
         <div><h1>Overview</h1><p id="ov-sub">Live KPIs, expected bands and anomalies.</p></div>
       </div>
-      <section aria-labelledby="ov-kpis-h">
+      <section class="kpi-section" aria-labelledby="ov-kpis-h">
         <h2 id="ov-kpis-h" class="sr-only">Key metrics</h2>
         <div class="kpi-grid" id="ov-kpis"></div>
       </section>

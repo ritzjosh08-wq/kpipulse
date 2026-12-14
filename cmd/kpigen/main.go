@@ -224,7 +224,7 @@ func live(ctx context.Context, o options, log io.Writer) error {
 				fmt.Fprintf(log, "done: %d points sent\n", s.Accepted.Load())
 				return nil
 			}
-			if on, _ := g.Active(sim); on != announced {
+			if on := len(g.Active(sim)) > 0; on != announced {
 				announced = on
 				state := "ends"
 				if on {

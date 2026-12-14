@@ -71,6 +71,8 @@ function build() {
   ];
   if (state.demo && state.demo.running) {
     acts.push({ group: "Actions", label: "Trigger demo incident (EU mobile payment failure)", icon: "bolt", run: () => actions.triggerDemo && actions.triggerDemo() });
+  } else if (state.demo) {
+    acts.push({ group: "Actions", label: "Start demo mode", icon: "bolt", run: () => actions.startDemo && actions.startDemo() });
   }
   items = [...pages, ...metrics, ...incidents, ...acts];
 }

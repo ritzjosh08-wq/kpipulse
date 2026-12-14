@@ -14,6 +14,7 @@ import (
 	"github.com/ritzjosh08-wq/kpipulse/internal/alert"
 	"github.com/ritzjosh08-wq/kpipulse/internal/api"
 	"github.com/ritzjosh08-wq/kpipulse/internal/config"
+	"github.com/ritzjosh08-wq/kpipulse/internal/demo"
 	"github.com/ritzjosh08-wq/kpipulse/internal/detect"
 	"github.com/ritzjosh08-wq/kpipulse/internal/ingest"
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
@@ -39,6 +40,7 @@ type App struct {
 	Hub    *api.Hub
 	Server *api.Server
 	Stats  *Stats
+	Demo   *demo.Runner // built-in data generator, started by -demo or the UI
 
 	procs []*detect.Processor
 
@@ -55,6 +57,8 @@ type AppOptions struct {
 	// Web overrides the embedded dashboard, e.g. os.DirFS("web") while
 	// developing the UI so a browser reload picks up edits.
 	Web fs.FS
+	// DemoSpeed is the demo generator's time compression (default 30x).
+	DemoSpeed float64
 }
 
 func webFS(override fs.FS) fs.FS {
@@ -113,10 +117,24 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 	if err := a.recover(snap); err != nil {
 		return nil, err
 	}
+	a.Demo = demo.NewRunner(demo.RunnerOptions{
+		Sink: a.Pipe, Speed: o.DemoSpeed, Now: o.Now, Logger: o.Logger,
+		Last: func() time.Time {
+			var last time.Time
+			for _, m := range demo.Metrics {
+				if info, ok := st.Info(m); ok && info.Points > 0 && info.Last.TS.After(last) {
+					last = info.Last.TS
+				}
+			}
+			return last
+		},
+		OnChange: func(s demo.Status) { a.publish("demo", s) },
+	})
 	a.bindMetrics(o.Version)
 	a.Server = api.New(api.Options{
 		Config: cfg, Store: st, Alerts: a.Alerts, Ingest: a.Pipe, Ready: a.Pipe.Ready, Hub: a.Hub,
 		Metrics: a.metricsHandler(), Pprof: o.Pprof, Static: webFS(o.Web), Logger: o.Logger, Version: o.Version,
+		Demo: a.Demo,
 	})
 	return a, nil
 }
@@ -259,6 +277,12 @@ func (a *App) evaluate(r detect.Result) {
 		a.Alerts.Observe(r.Metric, r.Point.TS, nil, nil)
 		return
 	}
+	if a.Demo != nil && a.Demo.Backfilled(r.Point.TS) {
+		// the demo's generated history: detectors are still warming up on
+		// it, so its anomalies would only be noise in the incident list
+		a.Alerts.Observe(r.Metric, r.Point.TS, nil, nil)
+		return
+	}
 	a.Stats.CountAnomaly(r.Anomaly)
 	rc := a.rootCause(r)
 	window.Release(r.Bucket)
@@ -343,6 +367,7 @@ type RunOptions struct {
 	Replay      string  // CSV file to replay
 	ReplaySpeed float64 // 0: as fast as possible
 	Stream      string  // tcp:// or http(s):// NDJSON source
+	Demo        bool    // start the demo generator
 	Grace       time.Duration
 }
 
@@ -417,9 +442,13 @@ func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 
 	a.log.Info("kpipulse listening", "addr", ln.Addr().String(), "shards", a.cfg.Shards, "bucket", a.cfg.Bucket.D().String(),
 		"data_dir", a.cfg.DataDir, "metrics", len(a.cfg.Metrics))
+	if o.Demo {
+		a.Demo.Start()
+	}
 	serveErr := a.Server.Serve(ctx, ln, o.Grace)
 
 	// Shutdown, in dependency order.
+	a.Demo.Stop()
 	bg.Wait()
 	stopPipe()
 	<-a.Pipe.Done()

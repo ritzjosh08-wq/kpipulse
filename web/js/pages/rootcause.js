@@ -4,7 +4,7 @@
 // signals with mini overlay charts, and the reasoning steps.
 
 import { esc, isNum, humanize, value as fmtValue, pct, share, stamp, relTime } from "../format.js";
-import { state, on, now, loadIncidents, loadSeries } from "../state.js";
+import { state, on, now, loadIncidents, loadSeries, better } from "../state.js";
 import { icon, sevBadge, stateBadge, emptyState, errorState, onRetry, skeletonLines } from "../ui.js";
 import { navigate } from "../router.js";
 import { BarChart } from "../charts/bars.js";
@@ -30,8 +30,10 @@ function headline(rc) {
   const name = humanize(rc.metric);
   const ratio = rc.expected ? rc.delta / Math.abs(rc.expected) : NaN;
   const down = rc.delta < 0;
-  const move = `<span class="${down ? "neg" : "pos"}">${down ? "down" : "up"} ${esc(pct(Math.abs(ratio)).replace("+", ""))}</span>`;
-  let s = `${esc(name)} is ${move} vs expected.`;
+  const good = down === (better(state.kpi.get(rc.metric) || { name: rc.metric }) === "down");
+  const verb = /s$/i.test(rc.metric) && !/_ms$/i.test(rc.metric) ? "are" : "is"; // "orders are", "latency_ms is"
+  const move = `<span class="${good ? "pos" : "neg"}">${down ? "down" : "up"} ${esc(pct(Math.abs(ratio)).replace("+", ""))}</span>`;
+  let s = `${esc(name)} ${verb} ${move} vs expected.`;
   const top = rc.top_path || [];
   const n = node(rc, top);
   if (top.length && n && isNum(n.contribution)) {
@@ -181,6 +183,7 @@ export default {
         bars = new BarChart($("rc-wf"), { unit, waterfall: true, signed: true, valueName: "Change", onClick: (it) => it.seg && goTo(it.seg.path) });
       }
       bars.o.unit = unit;
+      bars.o.better = better(state.kpi.get(rc.metric) || { name: rc.metric });
       bars.o.label = `Contribution waterfall for ${humanize(rc.metric)}, ${scope}`;
       bars.setData(items);
 
@@ -196,8 +199,8 @@ export default {
             <td><span class="cell-title">${esc(leaf(s))}</span>${onPath ? ` <span class="badge critical" title="On the root-cause path">root cause</span>` : ""}${kids ? `<div class="cell-sub">${s.children.length} sub-segments ${icon("chevron-right", "icon-sm")}</div>` : ""}</td>
             <td class="num">${esc(fmtValue(s.expected, unit, false))}</td>
             <td class="num">${esc(fmtValue(s.actual, unit, false))}</td>
-            <td class="num"><span class="${s.delta < 0 ? "neg" : "pos"}">${esc((s.delta > 0 ? "+" : "") + fmtValue(s.delta, unit).replace("-", "−"))}</span><div class="cell-sub">${esc(pct(ch))}</div></td>
-            <td><div class="inline-bar share-bar"><span class="track" aria-hidden="true"><span class="fill${s.delta < 0 === rc.delta < 0 ? "" : " pos"}" style="width:${w.toFixed(1)}%"></span></span><span class="num">${esc(share(Math.abs(s.contribution)))}</span></div></td>
+            <td class="num"><span class="${(s.delta < 0) === (bars.o.better !== "down") ? "neg" : "pos"}">${esc((s.delta > 0 ? "+" : "") + fmtValue(s.delta, unit).replace("-", "−"))}</span><div class="cell-sub">${esc(pct(ch))}</div></td>
+            <td><div class="inline-bar share-bar"><span class="track" aria-hidden="true"><span class="fill${(s.delta < 0) === (bars.o.better !== "down") ? "" : " pos"}" style="width:${w.toFixed(1)}%"></span></span><span class="num">${esc(share(Math.abs(s.contribution)))}</span></div></td>
             <td class="num hide-sm"><span title="${esc(String(s.surprise))}">${esc((s.surprise || 0).toFixed(3))}</span><div class="meter mini"><span style="width:${((s.surprise || 0) / maxS * 100).toFixed(0)}%"></span></div></td>
           </tr>`;
         }).join("")}</tbody></table>`;

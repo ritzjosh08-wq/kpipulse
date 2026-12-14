@@ -310,12 +310,44 @@ func (a *analyzer) drill(cells []*cell, path []model.Dimension, depth int) ([]mo
 	if len(childDims) == 0 {
 		return out, newPath
 	}
-	// keep the children for display, but only extend the path on real lift
-	topSeg.Children = childDims[0].Segments
-	if len(childPath) > len(newPath) && a.lift(topSeg, childDims[0], childPath[len(newPath)]) >= MinLift {
-		return out, childPath
+	// Of the child dimensions, keep the one that concentrates the change
+	// most (the highest lift of its best segment): within region=EU a
+	// mobile-only failure splits evenly over ios and android but sits
+	// wholly in channel=mobile. Ties keep the surprise order.
+	pick, pickLift := 0, math.Inf(-1)
+	var pickSeg model.Dimension
+	for i, cd := range childDims {
+		if seg, ok := bestSegment(cd); ok {
+			if l := a.lift(topSeg, cd, seg); l > pickLift+1e-9 {
+				pick, pickLift, pickSeg = i, l, seg
+			}
+		}
 	}
-	return out, newPath
+	// keep the children for display, but only extend the path on real lift
+	topSeg.Children = childDims[pick].Segments
+	if pickLift < MinLift {
+		return out, newPath
+	}
+	if pick == 0 && len(childPath) > len(newPath) {
+		return out, childPath // may run deeper than one level
+	}
+	return out, append(append([]model.Dimension(nil), newPath...), pickSeg)
+}
+
+// bestSegment returns the last path element of the segment with the
+// largest positive contribution.
+func bestSegment(d model.DimensionBreakdown) (model.Dimension, bool) {
+	best := -1
+	for i, s := range d.Segments {
+		if s.Contribution > 0 && (best < 0 || s.Contribution > d.Segments[best].Contribution) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return model.Dimension{}, false
+	}
+	p := d.Segments[best].Path
+	return p[len(p)-1], true
 }
 
 // lift measures how much the chosen child concentrates its parent's

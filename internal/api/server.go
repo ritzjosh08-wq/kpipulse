@@ -21,6 +21,7 @@ import (
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/alert"
 	"github.com/ritzjosh08-wq/kpipulse/internal/config"
+	"github.com/ritzjosh08-wq/kpipulse/internal/demo"
 	"github.com/ritzjosh08-wq/kpipulse/internal/ingest"
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 	"github.com/ritzjosh08-wq/kpipulse/internal/store"
@@ -40,6 +41,7 @@ type Options struct {
 	Logger    *slog.Logger
 	Version   string
 	Heartbeat time.Duration // SSE keep-alive (default 15s)
+	Demo      *demo.Runner  // demo mode controls; nil: /api/demo is 404
 }
 
 // Server is the HTTP front end.
@@ -108,6 +110,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/incidents/{id}/ack", s.ackIncident)
 	m.HandleFunc("POST /api/incidents/{id}/resolve", s.resolveIncident)
 	m.HandleFunc("GET /api/stream", s.stream)
+	if s.opts.Demo != nil {
+		m.HandleFunc("GET /api/demo", s.demoStatus)
+		m.HandleFunc("POST /api/demo/start", s.demoStart)
+		m.HandleFunc("POST /api/demo/stop", s.demoStop)
+		m.HandleFunc("POST /api/demo/incident", s.demoIncident)
+	}
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"version": s.opts.Version})
 	})
@@ -564,4 +572,48 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// demoStatus serves GET /api/demo.
+func (s *Server) demoStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.opts.Demo.Status())
+}
+
+// demoStart serves POST /api/demo/start: the built-in generator starts
+// streaming (26h of history first, then compressed live time).
+func (s *Server) demoStart(w http.ResponseWriter, r *http.Request) {
+	s.opts.Demo.Start()
+	writeJSON(w, http.StatusAccepted, s.opts.Demo.Status())
+}
+
+// demoStop serves POST /api/demo/stop.
+func (s *Server) demoStop(w http.ResponseWriter, r *http.Request) {
+	s.opts.Demo.Stop()
+	writeJSON(w, http.StatusOK, s.opts.Demo.Status())
+}
+
+// demoIncident serves POST /api/demo/incident {"scenario": "payment-outage"}.
+func (s *Server) demoIncident(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Scenario string `json:"scenario"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, r, http.StatusBadRequest, "body: "+err.Error())
+			return
+		}
+	}
+	if req.Scenario == "" {
+		req.Scenario = "payment-outage"
+	}
+	inc, err := s.opts.Demo.Trigger(req.Scenario)
+	switch {
+	case errors.Is(err, demo.ErrNotRunning):
+		writeError(w, r, http.StatusConflict, "demo mode is not running: start it first")
+		return
+	case err != nil:
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, inc)
 }

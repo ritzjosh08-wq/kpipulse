@@ -153,6 +153,20 @@ async function loadDemo() {
   }
   emit("demo", state.demo);
 }
+function renderDemoPill(d) {
+  const pill = $("demo-pill");
+  pill.hidden = !(d && d.running);
+  if (d && d.running) pill.querySelector(".demo-pill-label").textContent = d.warming_up ? "Demo warming up" : `Demo data · ${d.speed}×`;
+}
+async function startDemo() {
+  try {
+    state.demo = await api("/api/demo/start", { method: "POST" });
+    emit("demo", state.demo);
+    toast({ title: "Demo mode on", body: "Generating 26 hours of history, then streaming live.", tone: "success" });
+  } catch (err) {
+    toast({ title: "Could not start demo mode", body: err.message, tone: "error" });
+  }
+}
 async function triggerDemo() {
   try {
     await api("/api/demo/incident", { method: "POST", body: { scenario: "payment-outage" } });
@@ -187,7 +201,10 @@ function init() {
   on("version", paintVersion);
 
   const help = () => $("help").showModal();
-  initPalette({ toggleTheme, toggleLive, help, triggerDemo });
+  initPalette({ toggleTheme, toggleLive, help, triggerDemo, startDemo });
+  on("demo", renderDemoPill);
+  on("theme", applyThemeButton);
+  on("auth", () => { connect(); loadKPIs(); loadIncidents(); loadDemo(); });
   initShortcuts({ palette: openPalette });
   bind("g o", () => navigate("/"));
   bind("g m", () => navigate("/metrics"));

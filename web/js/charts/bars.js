@@ -11,7 +11,8 @@ export class BarChart {
   /**
    * @param {HTMLElement} host  element with a height
    * @param {object} o  unit, label (accessible name), waterfall (bool),
-   *   signed (show + on positive values), onClick(item)
+   *   signed (show + on positive values), better ("up" | "down": which
+   *   sign of change is good; colours steps green or red), onClick(item)
    */
   constructor(host, o = {}) {
     this.host = host;
@@ -114,7 +115,7 @@ export class BarChart {
       const it = this.items[i];
       const clamp = (v) => Math.max(m.t, Math.min(h - m.b, v));
       const top = clamp(y(Math.max(sp.a, sp.b))), bot = clamp(y(Math.min(sp.a, sp.b)));
-      const color = it.color || (it.kind === "total" ? "var(--chart-expected)" : it.value < 0 ? "var(--danger)" : "var(--success)");
+      const color = it.color || (it.kind === "total" ? "var(--chart-expected)" : (it.value < 0) === (this.o.better !== "down") ? "var(--danger)" : "var(--success)");
       s += `<rect class="bar" data-i="${i}" x="${(cx(i) - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, bot - top).toFixed(1)}" rx="3" fill="${color}"${it.clickable === false || !this.o.onClick ? "" : ' style="cursor:pointer"'}/>`;
       if (this.o.waterfall && i < spans.length - 1) {
         const yy = Math.round(y(sp.b)) + 0.5;

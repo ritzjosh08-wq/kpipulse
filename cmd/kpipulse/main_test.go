@@ -53,7 +53,7 @@ func TestRunCheck(t *testing.T) {
 	if err := run(context.Background(), []string{"-check"}, &out, &errb); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "config ok: 5 metrics") {
+	if !strings.Contains(out.String(), "config ok: 6 metrics") {
 		t.Errorf("output %q", out.String())
 	}
 }

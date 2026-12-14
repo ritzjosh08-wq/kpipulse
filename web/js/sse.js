@@ -71,6 +71,11 @@ export function connect() {
     emit("incident", { kind: d.kind, incident: d.incident, isNew: !existed });
   });
   es.addEventListener("alert", track);
+  es.addEventListener("demo", (e) => {
+    track(e);
+    const d = parse(e);
+    if (d) { state.demo = d; emit("demo", d); }
+  });
   es.addEventListener("reset", async (e) => {
     // Missed too many events to replay: reload everything.
     track(e);

@@ -15,11 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ritzjosh08-wq/kpipulse/internal/demo"
 	"github.com/ritzjosh08-wq/kpipulse/internal/ingest"
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 )
 
 var t0 = time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+
+func euMobile(p model.Point) bool { return p.Dims["region"] == "EU" && p.Dims["channel"] == "mobile" }
 
 func sum(pts []model.Point, metric string, match func(model.Point) bool) float64 {
 	s := 0.0
@@ -29,90 +32,6 @@ func sum(pts []model.Point, metric string, match func(model.Point) bool) float64
 		}
 	}
 	return s
-}
-
-func euMobile(p model.Point) bool { return p.Dims["region"] == "EU" && p.Dims["channel"] == "mobile" }
-
-func TestScenarios(t *testing.T) {
-	at := t0.Add(12 * time.Hour)
-	tests := []struct {
-		scenario string
-		check    func(t *testing.T, normal, incident []model.Point)
-	}{
-		{"none", func(t *testing.T, n, i []model.Point) {
-			if r := sum(i, "revenue", nil) / sum(n, "revenue", nil); math.Abs(r-1) > 0.1 {
-				t.Fatalf("revenue ratio %.2f without an incident", r)
-			}
-		}},
-		{"payment-outage", func(t *testing.T, n, i []model.Point) {
-			if r := sum(i, "revenue", euMobile) / sum(n, "revenue", euMobile); r > 0.1 {
-				t.Fatalf("EU/mobile revenue ratio %.2f, want < 0.1", r)
-			}
-			other := func(p model.Point) bool { return !euMobile(p) }
-			if r := sum(i, "revenue", other) / sum(n, "revenue", other); math.Abs(r-1) > 0.1 {
-				t.Fatalf("other segments' revenue ratio %.2f, want ~1", r)
-			}
-			if e := sum(i, "checkout_errors", nil); e < 5*sum(n, "checkout_errors", nil) {
-				t.Fatalf("checkout errors %v vs %v normal", e, sum(n, "checkout_errors", nil))
-			}
-		}},
-		{"traffic-drop", func(t *testing.T, n, i []model.Point) {
-			if r := sum(i, "sessions", nil) / sum(n, "sessions", nil); math.Abs(r-0.65) > 0.07 {
-				t.Fatalf("sessions ratio %.2f, want ~0.65", r)
-			}
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.scenario, func(t *testing.T) {
-			normal := NewGenerator(1, Scenarios[tt.scenario], time.Time{}, time.Time{}, 4).Points(at)
-			incident := NewGenerator(1, Scenarios[tt.scenario], at.Add(-10*time.Minute), at.Add(time.Hour), 4).Points(at)
-			tt.check(t, normal, incident)
-		})
-	}
-}
-
-func TestGeneratorShape(t *testing.T) {
-	g := NewGenerator(7, Scenarios["none"], time.Time{}, time.Time{}, 3)
-	pts := g.Points(t0)
-	if want := 3 * (2*len(Segments) + 3); len(pts) != want {
-		t.Fatalf("%d points, want %d", len(pts), want)
-	}
-	for _, p := range pts {
-		if err := p.Validate(); err != nil || p.TS.Before(t0) || !p.TS.Before(t0.Add(time.Minute)) {
-			t.Fatalf("point %+v: %v", p, err)
-		}
-	}
-	again := NewGenerator(7, Scenarios["none"], time.Time{}, time.Time{}, 3).Points(t0)
-	for i := range pts {
-		if pts[i].Value != again[i].Value {
-			t.Fatal("same seed, different data")
-		}
-	}
-	// continuous across midnight: no step for the detectors to flag
-	before, after := daily(t0.Add(-time.Minute))*weekly(t0.Add(-time.Minute)), daily(t0)*weekly(t0)
-	if math.Abs(after/before-1) > 0.002 {
-		t.Fatalf("step at midnight: %.4f -> %.4f", before, after)
-	}
-	// a busy evening beats the small hours
-	night := sum(g.Points(t0.Add(4*time.Hour)), "revenue", nil)
-	evening := sum(g.Points(t0.Add(20*time.Hour)), "revenue", nil)
-	if evening < 1.5*night {
-		t.Fatalf("no daily cycle: night %.0f evening %.0f", night, evening)
-	}
-	tests := []struct {
-		at     time.Duration
-		active bool
-		ramp   float64
-	}{
-		{-time.Minute, false, 0}, {0, true, 1.0 / 3}, {2 * time.Minute, true, 1}, {10 * time.Minute, false, 0},
-	}
-	g = NewGenerator(1, Scenarios["payment-outage"], t0, t0.Add(10*time.Minute), 1)
-	for _, tt := range tests {
-		on, ramp := g.Active(t0.Add(tt.at))
-		if on != tt.active || math.Abs(ramp-tt.ramp) > 1e-9 {
-			t.Fatalf("at %v: active %v ramp %v", tt.at, on, ramp)
-		}
-	}
 }
 
 // The files kpigen writes are read back by kpipulse's own parsers.
@@ -137,7 +56,7 @@ func TestOutputFormatsRoundTrip(t *testing.T) {
 			o := options{mode: tt.mode, seed: 3, backfill: 30 * time.Minute, duration: 30 * time.Minute, perBucket: 2,
 				scenario: Scenarios["payment-outage"], incidentAt: 10 * time.Minute, incidentFor: 5 * time.Minute, now: t0}
 			n, err := writeFile(&buf, o)
-			if err != nil || n != 60*2*(2*len(Segments)+3) {
+			if err != nil || n != 60*2*(len(Segments)*len(demo.Metrics)) {
 				t.Fatalf("wrote %d: %v", n, err)
 			}
 			sub := &collect{}
@@ -264,7 +183,7 @@ func TestSenderResendsDroppedTail(t *testing.T) {
 	srv := httptest.NewServer(f.handler())
 	defer srv.Close()
 	s := &Sender{URL: srv.URL, Client: srv.Client(), Retry: true}
-	pts := NewGenerator(1, Scenarios["none"], time.Time{}, time.Time{}, 1).Points(t0) // 15 points
+	pts := NewGenerator(1, Scenarios["none"], time.Time{}, time.Time{}, 1).Points(t0)[:15]
 	if err := s.Send(context.Background(), pts); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +255,7 @@ func TestLiveMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	per := 2*len(Segments) + 3
+	per := len(Segments) * len(demo.Metrics)
 	if want := (120 + 30) * per; f.got != want {
 		t.Fatalf("server got %d points, want %d\n%s", f.got, want, log.String())
 	}

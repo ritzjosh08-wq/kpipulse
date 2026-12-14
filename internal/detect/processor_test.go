@@ -83,7 +83,7 @@ func TestProcessorGapsAvgAndOverflow(t *testing.T) {
 	var results []Result
 	emit := func(r Result) { results = append(results, r) }
 	ts := start.UnixNano()
-	p.Process(ingest.Item{Metric: "latency_ms", TS: ts, Value: 100}, ts, emit)
+	p.Process(ingest.Item{Metric: "p95_latency_ms", TS: ts, Value: 100}, ts, emit)
 	p.Process(ingest.Item{Metric: "revenue", TS: ts, Value: 5}, ts, emit)
 	p.Advance(ts+int64(3*time.Minute), emit)
 	// two metrics × three buckets (one real, two empty)
@@ -93,7 +93,7 @@ func TestProcessorGapsAvgAndOverflow(t *testing.T) {
 	for _, r := range results {
 		empty := !r.Point.TS.Equal(start)
 		switch {
-		case r.Metric == "latency_ms" && empty && r.Point.Value.Valid():
+		case r.Metric == "p95_latency_ms" && empty && r.Point.Value.Valid():
 			t.Fatal("empty avg bucket should be NaN (no data)")
 		case r.Metric == "revenue" && empty && float64(r.Point.Value) != 0:
 			t.Fatal("empty sum bucket should be 0")

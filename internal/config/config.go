@@ -151,13 +151,16 @@ func Default() Config {
 	c.Alerts.ResolveAfter = 5
 	c.Alerts.Rules = []AlertRule{{Name: "default", Metric: "*", MinSeverity: model.SeverityWarning, For: 2, Cooldown: model.Duration(10 * time.Minute)}}
 	c.Server = ServerConfig{RateLimit: 100, Burst: 200}
-	related := []string{"revenue", "orders", "sessions", "checkout_errors", "latency_ms"}
+	// The default KPIs are those of the built-in demo shop (internal/demo);
+	// each lists the others as related so root cause can correlate them.
+	related := []string{"revenue", "orders", "conversion_rate", "signups", "checkout_errors", "p95_latency_ms"}
 	c.Metrics = []MetricConfig{
 		{Name: "revenue", Description: "Gross revenue", Unit: "$", Agg: "sum", Related: related, Better: "up"},
 		{Name: "orders", Description: "Completed orders", Agg: "sum", Related: related, Better: "up"},
-		{Name: "sessions", Description: "Store visits", Agg: "sum", Related: related, Better: "up"},
+		{Name: "conversion_rate", Description: "Sessions that convert", Unit: "%", Agg: "avg", Related: related, Better: "up"},
+		{Name: "signups", Description: "New accounts", Agg: "sum", Related: related, Better: "up"},
 		{Name: "checkout_errors", Description: "Failed checkout attempts", Agg: "sum", Related: related, Better: "down"},
-		{Name: "latency_ms", Description: "Checkout latency", Unit: "ms", Agg: "avg", Related: related, Better: "down"},
+		{Name: "p95_latency_ms", Description: "p95 checkout latency", Unit: "ms", Agg: "avg", Related: related, Better: "down"},
 	}
 	return c
 }

@@ -98,6 +98,41 @@ func TestDrillDown(t *testing.T) {
 	}
 }
 
+// A failure confined to region=eu, channel=mobile that splits evenly over
+// two mobile devices: the drill must go to channel=mobile (which holds the
+// whole change), not stop because the more surprising device split has no
+// single winner.
+func TestDrillPicksConcentratedDimension(t *testing.T) {
+	devices := map[string]struct {
+		channel string
+		share   float64
+	}{"desktop": {"web", 0.40}, "tablet": {"web", 0.07}, "ios": {"mobile", 0.30}, "android": {"mobile", 0.23}}
+	in := Input{Metric: "checkout_errors", TS: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), Step: time.Minute, Agg: window.AggSum,
+		Segments: map[string]*window.Agg{}, Baseline: map[string]window.Stat{}}
+	for r, rs := range regions {
+		for d, ds := range devices {
+			key := model.SegmentKey(map[string]string{"region": r, "channel": ds.channel, "device": d})
+			exp := 1000 * rs * ds.share
+			act := exp
+			if r == "eu" && ds.channel == "mobile" {
+				act += 200 // the same absolute spike on each mobile device
+			}
+			in.Segments[key] = &window.Agg{Sum: act, Count: 10}
+			in.Baseline[key] = window.Stat{Sum: exp, Count: 10}
+			in.Actual += act
+			in.Expected += exp
+		}
+	}
+	rep := Analyze(in, opts())
+	if got := rep.TopSegment(); got != "region=eu/channel=mobile" {
+		t.Fatalf("path = %q\n%s", got, strings.Join(rep.Explanations, "\n"))
+	}
+	seg, _ := findPath(rep.Dimensions, rep.TopPath[:1])
+	if len(seg.Children) == 0 || seg.Children[0].Path[1].Name != "channel" {
+		t.Fatalf("children of the top segment: %+v", seg.Children)
+	}
+}
+
 func TestSummaryText(t *testing.T) {
 	rep := Analyze(scenario(func(r, c string) float64 {
 		if r == "eu" && c == "mobile" {

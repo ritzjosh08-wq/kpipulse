@@ -48,6 +48,8 @@ type options struct {
 	logLevel slog.Level
 	logJSON  bool
 	webDir   string
+	demo     bool
+	demoRate float64
 }
 
 // parseFlags loads the config file named by -config and applies flag
@@ -68,6 +70,8 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	logJSON := fs.Bool("log-json", false, "log as JSON instead of text")
 	check := fs.Bool("check", false, "validate the configuration and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
+	demoOn := fs.Bool("demo", false, "start the built-in demo shop: 6 KPIs with 26h of history, then live data at -demo-speed")
+	demoSpeed := fs.Float64("demo-speed", 30, "demo time compression: simulated minutes per real minute")
 	webDir := fs.String("web-dir", "", "serve the dashboard from this directory instead of the embedded copy (UI development)")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -103,7 +107,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	if err := lvl.UnmarshalText([]byte(strings.ToUpper(*level))); err != nil {
 		return options{}, fmt.Errorf("log-level: %w", err)
 	}
-	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, pprof: cfg.Server.Pprof, logLevel: lvl, logJSON: *logJSON, webDir: *webDir}, nil
+	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, pprof: cfg.Server.Pprof, logLevel: lvl, logJSON: *logJSON, webDir: *webDir, demo: *demoOn, demoRate: *demoSpeed}, nil
 }
 
 func newLogger(w io.Writer, o options) *slog.Logger {
@@ -134,7 +138,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 	log := newLogger(stderr, opts)
-	ao := AppOptions{Version: version, Logger: log}
+	ao := AppOptions{Version: version, Logger: log, DemoSpeed: opts.demoRate}
 	if opts.webDir != "" {
 		if _, err := os.Stat(filepath.Join(opts.webDir, "index.html")); err != nil {
 			return fmt.Errorf("-web-dir: %w", err)
@@ -152,5 +156,5 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return app.Run(ctx, ln, RunOptions{Replay: opts.replay, ReplaySpeed: opts.speed, Stream: opts.stream})
+	return app.Run(ctx, ln, RunOptions{Replay: opts.replay, ReplaySpeed: opts.speed, Stream: opts.stream, Demo: opts.demo})
 }
