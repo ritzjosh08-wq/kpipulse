@@ -117,11 +117,11 @@ export default {
         <div class="rc-grid section-gap">
           <section class="panel" aria-labelledby="rc-wf-h">
             <div class="panel-head"><h2 id="rc-wf-h">Contribution waterfall <span class="sub" id="rc-wf-sub"></span></h2><div id="rc-dims"></div></div>
-            <div class="panel-body"><div class="chart waterfall" id="rc-wf"></div><p class="chart-hint">Click a segment bar or row to drill into it.</p></div>
+            <div class="panel-body"><div class="chart waterfall" id="rc-wf"></div><p class="chart-hint">From the expected total to the actual total: each bar is a segment's share of the change. Click a bar or row to drill in.</p></div>
           </section>
           <section class="panel" aria-labelledby="rc-seg-h">
             <div class="panel-head"><h2 id="rc-seg-h">Segments <span class="sub" id="rc-seg-sub"></span></h2></div>
-            <div class="table-wrap" id="rc-table"></div>
+            <div class="table-wrap rc-seg" id="rc-table"></div>
           </section>
         </div>
         <section class="section-gap" aria-labelledby="rc-corr-h">
@@ -145,16 +145,15 @@ export default {
       shown.forEach((d, i) => crumbs.push({ label: `${d.name} = ${d.value}`, path: shown.slice(0, i + 1) }));
       $("rc-drill").innerHTML = crumbs.map((c) => `<li><button type="button" data-path='${esc(JSON.stringify(c.path))}' aria-current="${same(c.path, level)}"${c.path.length && same(top.slice(0, c.path.length), c.path) ? ' class="on-path"' : ""}>${esc(c.label)}</button></li>`).join("");
 
-      let segments, E, A, by;
+      let segments, by;
       if (!level.length) {
         const d = rc.dimensions.find((x) => x.dimension === dim) || rc.dimensions[0];
         segments = d ? d.segments : [];
-        E = rc.expected; A = rc.actual; by = d ? d.dimension : "";
+        by = d ? d.dimension : "";
         $("rc-dims").innerHTML = rc.dimensions.length > 1 ? `<div class="segmented" role="group" aria-label="Split by">${rc.dimensions.map((x) => `<button type="button" data-dim="${esc(x.dimension)}" aria-pressed="${x.dimension === by}" title="surprise ${x.surprise.toFixed(3)}">${esc(x.dimension)}</button>`).join("")}</div>` : "";
       } else {
         const n = node(rc, level);
         segments = (n && n.children) || [];
-        E = n ? n.expected : NaN; A = n ? n.actual : NaN;
         by = segments[0] ? segments[0].path[segments[0].path.length - 1].name : "";
         $("rc-dims").innerHTML = "";
       }
@@ -168,16 +167,24 @@ export default {
         $("rc-table").innerHTML = "";
         return;
       }
-      const sorted = segments.slice().sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+      // The waterfall always reconciles the expected total to the actual
+      // total. Each segment steps by its share of the total change, which
+      // is additive for sums and for averages alike (a segment's own
+      // change in average latency is not). Below the top level, what lies
+      // outside the drilled segment is one "Elsewhere" step.
+      const total = rc.actual - rc.expected;
+      const part = (x) => (isNum(x.contribution) ? x.contribution * total : x.delta);
+      const sorted = segments.slice().sort((a, b) => Math.abs(part(b)) - Math.abs(part(a)));
       const head = sorted.slice(0, MAX_BARS);
-      const rest = (A - E) - head.reduce((s, x) => s + x.delta, 0);
-      const leaf = (s) => s.path[s.path.length - 1].value;
+      const rest = total - head.reduce((sum, x) => sum + part(x), 0);
+      const leaf = (x) => x.path[x.path.length - 1].value;
       const items = [
-        { label: "Expected", value: E, kind: "total", clickable: false },
-        ...head.map((s) => ({ label: leaf(s), value: s.delta, seg: s, clickable: !!(s.children && s.children.length),
-          detail: `<div class="tt-row"><span>Expected</span><b>${esc(fmtValue(s.expected, unit, false))}</b></div><div class="tt-row"><span>Actual</span><b>${esc(fmtValue(s.actual, unit, false))}</b></div><div class="tt-row"><span>Share of change</span><b>${esc(share(Math.abs(s.contribution)))}</b></div>` })),
-        ...(Math.abs(rest) > Math.abs(A - E) * 0.005 ? [{ label: "Other", value: rest, clickable: false }] : []),
-        { label: "Actual", value: A, kind: "total", clickable: false, color: "var(--chart-line)" },
+        { label: "Expected", value: rc.expected, kind: "total", clickable: false },
+        ...head.map((x) => ({ label: leaf(x), value: part(x), seg: x, clickable: !!(x.children && x.children.length),
+          detail: `<div class="tt-row"><span>Segment expected</span><b>${esc(fmtValue(x.expected, unit, false))}</b></div><div class="tt-row"><span>Segment actual</span><b>${esc(fmtValue(x.actual, unit, false))}</b></div><div class="tt-row"><span>Share of change</span><b>${esc(share(Math.abs(x.contribution)))}</b></div>` })),
+        ...(Math.abs(rest) > Math.abs(total) * 0.02 ? [{ label: level.length ? "Elsewhere" : "Other", value: rest, clickable: false,
+          detail: `<div class="tt-row"><span>${level.length ? `Outside ${esc(segText(level))}` : "Segments not shown"}</span></div>` }] : []),
+        { label: "Actual", value: rc.actual, kind: "total", clickable: false, color: "var(--chart-line)" },
       ];
       if (!bars || !$("rc-wf").contains(bars.svg)) {
         bars = new BarChart($("rc-wf"), { unit, waterfall: true, signed: true, valueName: "Change", onClick: (it) => it.seg && goTo(it.seg.path) });
@@ -189,7 +196,7 @@ export default {
 
       const maxS = Math.max(...segments.map((s) => s.surprise || 0), 1e-9);
       $("rc-table").innerHTML = `<table class="table"><caption class="sr-only">Segments of ${esc(scope)} by ${esc(by)}</caption>
-        <thead><tr><th scope="col">Segment</th><th scope="col" class="num">Expected</th><th scope="col" class="num">Actual</th><th scope="col" class="num">Change</th><th scope="col">Share of change</th><th scope="col" class="num hide-sm" title="How unexpected this segment's share of the metric is (Jensen–Shannon)">Surprise</th></tr></thead>
+        <thead><tr><th scope="col">Segment</th><th scope="col" class="num col-exp">Expected</th><th scope="col" class="num">Actual</th><th scope="col" class="num">Change</th><th scope="col">Share of change</th><th scope="col" class="num col-surprise" title="How unexpected this segment's share of the metric is (Jensen–Shannon)">Surprise</th></tr></thead>
         <tbody>${sorted.map((s) => {
           const kids = s.children && s.children.length;
           const onPath = same((rc.top_path || []).slice(0, s.path.length), s.path);
@@ -197,11 +204,11 @@ export default {
           const w = Math.min(100, Math.abs(s.contribution) * 100);
           return `<tr${kids ? ` class="clickable" tabindex="0" data-path='${esc(JSON.stringify(s.path))}'` : ""}>
             <td><span class="cell-title">${esc(leaf(s))}</span>${onPath ? ` <span class="badge critical" title="On the root-cause path">root cause</span>` : ""}${kids ? `<div class="cell-sub">${s.children.length} sub-segments ${icon("chevron-right", "icon-sm")}</div>` : ""}</td>
-            <td class="num">${esc(fmtValue(s.expected, unit, false))}</td>
+            <td class="num col-exp">${esc(fmtValue(s.expected, unit, false))}</td>
             <td class="num">${esc(fmtValue(s.actual, unit, false))}</td>
             <td class="num"><span class="${(s.delta < 0) === (bars.o.better !== "down") ? "neg" : "pos"}">${esc((s.delta > 0 ? "+" : "") + fmtValue(s.delta, unit).replace("-", "−"))}</span><div class="cell-sub">${esc(pct(ch))}</div></td>
             <td><div class="inline-bar share-bar"><span class="track" aria-hidden="true"><span class="fill${(s.delta < 0) === (bars.o.better !== "down") ? "" : " pos"}" style="width:${w.toFixed(1)}%"></span></span><span class="num">${esc(share(Math.abs(s.contribution)))}</span></div></td>
-            <td class="num hide-sm"><span title="${esc(String(s.surprise))}">${esc((s.surprise || 0).toFixed(3))}</span><div class="meter mini"><span style="width:${((s.surprise || 0) / maxS * 100).toFixed(0)}%"></span></div></td>
+            <td class="num col-surprise"><span title="${esc(String(s.surprise))}">${esc((s.surprise || 0).toFixed(3))}</span><div class="meter mini"><span style="width:${((s.surprise || 0) / maxS * 100).toFixed(0)}%"></span></div></td>
           </tr>`;
         }).join("")}</tbody></table>`;
     }

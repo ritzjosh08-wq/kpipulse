@@ -317,6 +317,11 @@ func (a *analyzer) drill(cells []*cell, path []model.Dimension, depth int) ([]mo
 	pick, pickLift := 0, math.Inf(-1)
 	var pickSeg model.Dimension
 	for i, cd := range childDims {
+		if len(cd.Segments) < 2 {
+			// one value under this parent (channel=mobile inside
+			// device=android): implied by the parent, it explains nothing
+			continue
+		}
 		if seg, ok := bestSegment(cd); ok {
 			if l := a.lift(topSeg, cd, seg); l > pickLift+1e-9 {
 				pick, pickLift, pickSeg = i, l, seg

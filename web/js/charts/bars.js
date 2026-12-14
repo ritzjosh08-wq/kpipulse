@@ -21,7 +21,7 @@ export class BarChart {
     this.shown = []; // spans currently drawn, for tweening: [{a, b}]
     host.classList.add("chart");
     host.setAttribute("role", "figure");
-    host.innerHTML = `<svg aria-hidden="true"></svg><div class="chart-tooltip" role="presentation"></div><table class="sr-only"></table>`;
+    host.innerHTML = `<svg aria-hidden="true"></svg><div class="chart-tooltip" role="presentation"></div><div class="sr-only"><table></table></div>`; // a table ignores width: 1px, its wrapper does not
     this.svg = host.querySelector("svg");
     this.tip = host.querySelector(".chart-tooltip");
     this.table = host.querySelector("table");

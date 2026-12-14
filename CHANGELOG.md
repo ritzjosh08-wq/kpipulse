@@ -37,6 +37,8 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 - The default metrics are the six demo KPIs. `sessions` and `latency_ms` were replaced by `conversion_rate`, `signups` and `p95_latency_ms`.
 - `kpigen` uses the shared `internal/demo` model, and its CSV output gains a `device` column.
 - Root cause drill-down: inside the top segment, the child dimension with the highest lift is chosen, rather than the most surprising one. A mobile-only failure is attributed to channel=mobile instead of an even split over devices.
+- Root cause drill-down skips child dimensions with a single value under the parent (channel=mobile inside device=android), which are implied and explain nothing.
+- The root-cause waterfall steps by each segment's share of the total change, so it reconciles expected to actual for averaged metrics such as latency, too.
 - Detector history defaults to 2,880 buckets (two days of 1-minute buckets).
 - `/metrics` serves the dashboard to browsers and Prometheus text to everything else (`?format=prometheus` forces it).
 - Alert and acknowledgement timestamps follow the data clock when data runs ahead of wall time (replays, demo mode).

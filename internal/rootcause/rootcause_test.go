@@ -133,6 +133,35 @@ func TestDrillPicksConcentratedDimension(t *testing.T) {
 	}
 }
 
+// A dimension implied by the parent (every android device is mobile) must
+// not extend the path: the drill goes to the dimension that has a choice.
+func TestDrillSkipsImpliedDimension(t *testing.T) {
+	devices := map[string]struct {
+		channel string
+		share   float64
+	}{"desktop": {"web", 0.5}, "ios": {"mobile", 0.3}, "android": {"mobile", 0.2}}
+	in := Input{Metric: "p95_latency_ms", TS: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), Step: time.Minute, Agg: window.AggSum,
+		Segments: map[string]*window.Agg{}, Baseline: map[string]window.Stat{}}
+	for r, rs := range regions {
+		for d, dv := range devices {
+			key := model.SegmentKey(map[string]string{"region": r, "channel": dv.channel, "device": d})
+			exp := 1000 * rs * dv.share
+			act := exp * 1.01 // a little drift everywhere, as in real data
+			if r == "us" && d == "android" {
+				act = exp * 3
+			}
+			in.Segments[key] = &window.Agg{Sum: act, Count: 10}
+			in.Baseline[key] = window.Stat{Sum: exp, Count: 10}
+			in.Actual += act
+			in.Expected += exp
+		}
+	}
+	rep := Analyze(in, opts())
+	if got := rep.TopSegment(); got != "device=android/region=us" && got != "region=us/device=android" {
+		t.Fatalf("path = %q\n%s", got, strings.Join(rep.Explanations, "\n"))
+	}
+}
+
 func TestSummaryText(t *testing.T) {
 	rep := Analyze(scenario(func(r, c string) float64 {
 		if r == "eu" && c == "mobile" {

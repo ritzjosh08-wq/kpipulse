@@ -19,7 +19,7 @@ export default {
       <div class="page-head"><div><h1>Settings</h1><p>Demo data, appearance and access. Preferences are kept in this browser.</p></div></div>
       <div class="settings-grid">
         <section class="panel demo-card" aria-labelledby="demo-h">
-          <div class="panel-head"><h2 id="demo-h">Demo mode</h2><span id="demo-pill"></span></div>
+          <div class="panel-head"><h2 id="demo-h">Demo mode</h2><span id="demo-state"></span></div>
           <div class="panel-body settings-section">
             <p class="muted">A built-in shop streams six KPIs (revenue, orders, conversion rate, signups, checkout errors and p95 latency) split by region, channel and device, with daily seasonality and noise. It first generates 26 hours of history so the detectors have a baseline, then runs at <span id="demo-speed">30</span>× speed.</p>
             <div class="settings-row">
@@ -79,14 +79,14 @@ export default {
       const sw = $("demo-switch"), trig = $("demo-trigger"), scn = $("demo-scn");
       if (!d) {
         $("demo-sub").textContent = "Not available on this server.";
-        $("demo-pill").innerHTML = "";
+        $("demo-state").innerHTML = "";
         sw.disabled = trig.disabled = scn.disabled = true;
         return;
       }
       sw.disabled = busy;
       sw.checked = d.running;
       $("demo-speed").textContent = d.speed;
-      $("demo-pill").innerHTML = d.warming_up ? `<span class="badge warning">Warming up</span>`
+      $("demo-state").innerHTML = d.warming_up ? `<span class="badge warning">Warming up</span>`
         : d.running ? `<span class="badge resolved">Running</span>` : `<span class="badge info">Off</span>`;
       $("demo-sub").textContent = d.error ? `Stopped: ${d.error}`
         : d.warming_up ? `Generating history… ${compact(d.points)} points so far`

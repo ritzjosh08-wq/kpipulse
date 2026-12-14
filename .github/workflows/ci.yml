@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
+          cache: false # no dependencies, so no go.sum to key a cache on
       - name: no dependencies
         run: test -z "$(grep -E '^\s*require' go.mod)"
       - name: gofmt
@@ -39,6 +40,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
+          cache: false # no dependencies, so no go.sum to key a cache on
       - name: test (race + coverage)
         run: go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./...
       - name: coverage summary
@@ -55,6 +57,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
+          cache: false # no dependencies, so no go.sum to key a cache on
       - name: benchmark smoke
         run: go test -run '^$' -bench . -benchmem -benchtime 100x ./internal/... | tee bench.txt
       - name: load test smoke
