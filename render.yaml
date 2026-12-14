@@ -1,0 +1,30 @@
+# Render Blueprint for the public KPI Pulse demo.
+# Deploy: Render Dashboard -> New -> Blueprint -> pick this repo. See docs/DEPLOY.md.
+# Reference: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: kpipulse
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    branch: main
+    # deploy every push to main once CI (tests, accuracy gate) is green
+    autoDeployTrigger: checksPass
+    healthCheckPath: /healthz
+    # SIGTERM -> kpipulse drains and exits within 10 s
+    maxShutdownDelaySeconds: 15
+    envVars:
+      - key: KPIPULSE_DEMO
+        value: "true"
+      - key: KPIPULSE_PUBLIC_MODE
+        value: "true"
+      # Render sits behind a proxy: take client IPs from its headers so
+      # per-visitor limits see visitors, not the load balancer
+      - key: KPIPULSE_TRUST_PROXY
+        value: "true"
+      - key: KPIPULSE_LOG_JSON
+        value: "true"
+      # Optional: enables AI incident summaries. Render prompts for the
+      # value when the Blueprint is first created; it never lives in Git.
+      - key: ANTHROPIC_API_KEY
+        sync: false

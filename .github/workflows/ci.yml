@@ -77,10 +77,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: docker build
-        run: docker build -f deploy/Dockerfile --build-arg VERSION=${GITHUB_SHA::7} -t kpipulse:ci .
+        run: docker build --build-arg VERSION=${GITHUB_SHA::7} -t kpipulse:ci .
       - name: demo smoke test
         run: |
-          docker run -d --name kp -p 8080:8080 kpipulse:ci
+          docker run -d --name kp -p 8080:8080 -e KPIPULSE_DEMO=false kpipulse:ci
           docker run --rm --network host --entrypoint /usr/local/bin/kpigen kpipulse:ci \
             -mode live -target http://localhost:8080 -backfill 48h -speed 600 -incident-at 20m -incident-for 25m -duration 90m
           sleep 3
@@ -91,9 +91,14 @@ jobs:
           docker stop kp
       - name: built-in demo mode smoke test
         run: |
-          docker run -d --name kpd -p 8081:8080 kpipulse:ci -addr :8080 -demo
+          docker run -d --name kpd -p 8081:8080 -e KPIPULSE_PUBLIC_MODE=true kpipulse:ci
           until curl -fsS localhost:8081/api/demo | grep -q '"warming_up":false'; do sleep 1; done
           curl -fsS -X POST localhost:8081/api/demo/incident -d '{"scenario":"payment-outage"}'
+          # public mode: a second trigger from the same client is throttled
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8081/api/demo/incident -d '{}')" = 429
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8081/api/ingest -d '{}')" = 403
+          curl -fsS localhost:8081/readyz | grep -q '"status":"ready"'
+          test "$(docker inspect -f '{{.State.Health.Status}}' kpd)" != unhealthy
           # detected and explained within 30 s of the trigger
           for i in $(seq 30); do
             curl -fsS localhost:8081/api/incidents > demo-incidents.json

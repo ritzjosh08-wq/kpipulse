@@ -12,12 +12,14 @@ services:
   kpipulse:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: Dockerfile
     image: kpipulse:latest
     ports:
       - "8080:8080"
     environment:
       KPIPULSE_AUTH_TOKEN: ${KPIPULSE_AUTH_TOKEN:-}
+      KPIPULSE_DEMO: "false" # kpigen below is the data source here
+      KPIPULSE_DATA_DIR: /data
     volumes:
       - kpipulse-data:/data
     restart: unless-stopped

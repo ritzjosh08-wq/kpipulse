@@ -50,7 +50,7 @@ loadtest: build ## push RATE points/s for 20 s and print throughput and detectio
 	bin/kpigen -mode load -target http://127.0.0.1:18080 -rate $(RATE) -duration 20s -workers 16 -batch 2000
 
 docker: ## build the container image
-	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
 
 clean: ## remove build outputs (keeps DATA)
 	rm -rf bin coverage.out $(DATA)-demo

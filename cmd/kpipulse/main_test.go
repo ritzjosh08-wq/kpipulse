@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +88,38 @@ func TestRunCheck(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "config ok: 6 metrics") {
 		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+		}
+	}))
+	defer ok.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer down.Close()
+	tests := []struct {
+		name    string
+		addr    string
+		wantErr string
+	}{
+		{"healthy", ok.Listener.Addr().String(), ""},
+		{"unhealthy", down.Listener.Addr().String(), "503"},
+		{"nothing listening", "127.0.0.1:1", "healthcheck"},
+		{"bad addr", "nonsense", "addr"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := healthcheck(context.Background(), tt.addr, &out)
+			if tt.wantErr == "" && (err != nil || out.String() != "ok\n") {
+				t.Fatalf("err %v out %q", err, out.String())
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err %v, want %q", err, tt.wantErr)
+			}
+		})
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/config"
 	"github.com/ritzjosh08-wq/kpipulse/internal/ingest"
@@ -47,6 +48,7 @@ type options struct {
 	logLevel slog.Level
 	logJSON  bool
 	webDir   string
+	health   bool
 }
 
 // parseFlags layers the configuration: defaults, then the JSON file named
@@ -73,6 +75,7 @@ func parseFlags(args []string, stderr io.Writer, lookup func(string) (string, bo
 	level := fs.String("log-level", getenv("KPIPULSE_LOG_LEVEL", "info"), "debug, info, warn or error (env KPIPULSE_LOG_LEVEL)")
 	logJSON := fs.Bool("log-json", getenv("KPIPULSE_LOG_JSON", "") == "true", "log as JSON instead of text (env KPIPULSE_LOG_JSON)")
 	check := fs.Bool("check", false, "validate the configuration and exit")
+	health := fs.Bool("healthcheck", false, "GET /healthz on the configured port and exit 0 if it answers 200 (Docker HEALTHCHECK; distroless has no curl)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	demoOn := fs.Bool("demo", false, "start the built-in demo shop: 6 KPIs with 26h of history, then live data (env KPIPULSE_DEMO)")
 	demoSpeed := fs.Float64("demo-speed", 30, "demo time compression: simulated minutes per real minute (env KPIPULSE_DEMO_SPEED)")
@@ -136,7 +139,7 @@ func parseFlags(args []string, stderr io.Writer, lookup func(string) (string, bo
 	if err := lvl.UnmarshalText([]byte(strings.ToUpper(*level))); err != nil {
 		return options{}, fmt.Errorf("log-level: %w", err)
 	}
-	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, logLevel: lvl, logJSON: *logJSON, webDir: *webDir}, nil
+	return options{cfg: cfg, check: *check, replay: *replay, speed: sp, stream: *stream, logLevel: lvl, logJSON: *logJSON, webDir: *webDir, health: *health}, nil
 }
 
 func newLogger(w io.Writer, o options) *slog.Logger {
@@ -161,6 +164,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	opts, err := parseFlags(args, stderr, os.LookupEnv)
 	if err != nil {
 		return err
+	}
+	if opts.health {
+		return healthcheck(ctx, opts.cfg.Addr, stdout)
 	}
 	if opts.check {
 		fmt.Fprintf(stdout, "config ok: %d metrics, bucket %s, %d shards\n", len(opts.cfg.Metrics), opts.cfg.Bucket.D(), opts.cfg.Shards)
@@ -198,4 +204,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return app.Run(ctx, ln, RunOptions{Replay: opts.replay, ReplaySpeed: opts.speed, Stream: opts.stream, Demo: opts.cfg.Demo.Enabled})
+}
+
+// healthcheck probes the local server's /healthz.
+func healthcheck(ctx context.Context, addr string, stdout io.Writer) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("healthcheck: addr %q: %w", addr, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/healthz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("healthcheck: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck: %s", resp.Status)
+	}
+	fmt.Fprintln(stdout, "ok")
+	return nil
 }

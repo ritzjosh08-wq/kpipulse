@@ -113,10 +113,11 @@ func Logger(log *slog.Logger) Middleware {
 			next.ServeHTTP(rec, r)
 			level := slog.LevelInfo
 			switch {
+			case r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/metrics":
+				// probes: a 503 from /readyz while warming up is expected
+				level = slog.LevelDebug
 			case rec.status >= 500:
 				level = slog.LevelError
-			case r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/metrics":
-				level = slog.LevelDebug
 			}
 			log.LogAttrs(r.Context(), level, "http request",
 				slog.String("method", r.Method), slog.String("path", r.URL.Path),
