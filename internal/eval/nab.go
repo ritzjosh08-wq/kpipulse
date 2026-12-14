@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ritzjosh08-wq/kpipulse/internal/config"
+	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 )
 
 // The Numenta Anomaly Benchmark (github.com/numenta/NAB, MIT licence,
@@ -124,4 +128,41 @@ func parseNAB(name string, r io.Reader, wins [][2]string) (NABSeries, error) {
 		}
 	}
 	return s, nil
+}
+
+// NABResult is the ensemble's event-level score on NAB. It uses this
+// package's scoring (windows, grace, merged alarms), not NAB's own
+// weighted score, so the numbers are not comparable with the NAB
+// leaderboard.
+type NABResult struct {
+	Files    int            `json:"files"`
+	Skipped  []string       `json:"skipped,omitempty"` // sampling interval not a valid bucket
+	Ensemble DetectorResult `json:"ensemble"`
+}
+
+// RunNAB replays each NAB series with the shipped detector settings, one
+// bucket per sampling interval and the metric averaged.
+func RunNAB(ctx context.Context, series []NABSeries, base config.Config) (*NABResult, error) {
+	out := &NABResult{}
+	total := newTally()
+	for _, s := range series {
+		cfg := base
+		cfg.Bucket = model.Duration(s.Step)
+		cfg.Lateness = 0
+		cfg.Shards = 1
+		cfg.Metrics = []config.MetricConfig{{Name: s.Rows[0].Metric, Agg: "avg"}}
+		if err := cfg.Validate(); err != nil {
+			out.Skipped = append(out.Skipped, fmt.Sprintf("%s (%s)", s.Name, s.Step))
+			continue
+		}
+		rep, err := Replay(ctx, cfg, s.Rows, s.Scoring)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", s.Name, err)
+		}
+		info := SeedInfo{File: s.Name, DayKind: "nab", Start: s.Start, ScoredFrom: s.Scoring, End: s.End, Events: s.Events}
+		total.add(scoreSeries(info, rep.Series[s.Rows[0].Metric], func(b Bucket) bool { return b.Fired }, s.Step))
+		out.Files++
+	}
+	out.Ensemble = total.result(Ensemble)
+	return out, nil
 }

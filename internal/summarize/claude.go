@@ -43,6 +43,10 @@ const (
 	OutcomeBudget     = "budget_exhausted"
 )
 
+// Outcomes lists every outcome label, for reports.
+var Outcomes = []string{OutcomeOK, OutcomeRefusal, OutcomeMaxTokens, OutcomeInvalid, OutcomeUngrounded,
+	OutcomeHTTPError, OutcomeRetryLimit, OutcomeTimeout, OutcomeNetwork, OutcomeBudget}
+
 const systemPrompt = `You are a site reliability engineer writing the first summary an on-call engineer reads about a KPI incident.
 
 Use only the facts in the user message. Every number you write must come from those facts (rounding is fine); do not compute new figures, totals or ratios. If the facts do not show a cause, say "unclear" rather than guessing.

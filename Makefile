@@ -13,9 +13,10 @@ FUZZTIME ?= 20s
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-11s %s\n",$$1,$$2}'
 
-build: ## compile bin/kpipulse and bin/kpigen
+build: ## compile bin/kpipulse, bin/kpigen and bin/kpieval
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/kpipulse ./cmd/kpipulse
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/kpigen ./cmd/kpigen
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/kpieval ./cmd/kpieval
 
 run: build ## run kpipulse on ADDR with state in DATA
 	bin/kpipulse -addr $(ADDR) -data-dir $(DATA)
