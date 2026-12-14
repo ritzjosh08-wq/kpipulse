@@ -78,7 +78,12 @@ func TestGracefulShutdownWithDemoAndStreams(t *testing.T) {
 			case <-time.After(budget + time.Second):
 				t.Fatalf("shutdown took longer than %s", budget)
 			}
-			if took := time.Since(began); took > 3*time.Second {
+			// net/http waits 5 s before treating a connection that never
+			// sent a request as idle; anything near that means a silent
+			// connection or a timer held shutdown up. Under 1 s alone; a
+			// CI runner running other packages' tests (eval replays use
+			// every core) under -race has taken 3.4 s.
+			if took := time.Since(began); took > 4500*time.Millisecond {
 				t.Errorf("shutdown took %s: something waited for a timeout", took)
 			}
 			t.Logf("shutdown took %s", time.Since(began).Round(time.Millisecond))

@@ -392,6 +392,69 @@ func TestServeShutsDownWithOpenStreams(t *testing.T) {
 	}
 }
 
+func TestServeDropsSilentConnections(t *testing.T) {
+	// Connections that never send a request (browser preconnects) are not
+	// idle to net/http for 5 s. Some are accepted while shutdown is
+	// already under way; none may hold it up.
+	tests := []struct {
+		name   string
+		before int // dialled and accepted before shutdown
+		racing int // dialled as shutdown begins
+	}{
+		{"none", 0, 0},
+		{"accepted", 5, 0},
+		{"racing shutdown", 0, 50},
+		{"both", 5, 50},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _, _ := newTestServer(t, nil)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- s.Serve(ctx, ln, 10*time.Second) }()
+			addr := ln.Addr().String()
+			var conns []net.Conn
+			defer func() {
+				for _, c := range conns {
+					c.Close()
+				}
+			}()
+			for i := 0; i < tt.before; i++ {
+				c, err := net.Dial("tcp", addr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				conns = append(conns, c)
+			}
+			if resp, err := http.Get("http://" + addr + "/healthz"); err == nil {
+				resp.Body.Close() // the server is accepting
+			}
+			start := time.Now()
+			cancel()
+			for i := 0; i < tt.racing; i++ {
+				if c, err := net.Dial("tcp", addr); err == nil {
+					conns = append(conns, c)
+				}
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+				if took := time.Since(start); took > 3*time.Second {
+					t.Fatalf("shutdown took %v: a silent connection held it", took)
+				}
+			case <-time.After(8 * time.Second):
+				t.Fatal("shutdown hung on a silent connection")
+			}
+		})
+	}
+}
+
 func slogDiscard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestDashboardRouting(t *testing.T) {
