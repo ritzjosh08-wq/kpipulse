@@ -253,8 +253,8 @@ func TestParseOutput(t *testing.T) {
 func TestBudget(t *testing.T) {
 	now := fixedNow()
 	b := &budget{max: 2, now: func() time.Time { return now }}
-	if !b.take() || !b.take() || b.take() {
-		t.Fatal("budget of 2 per hour")
+	if got := []bool{b.take(), b.take(), b.take()}; !got[0] || !got[1] || got[2] {
+		t.Fatalf("budget of 2 per hour: %v", got)
 	}
 	now = now.Add(time.Hour)
 	if !b.take() {

@@ -2,6 +2,32 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]: public demo, AI summaries, accuracy evaluation (2026-12-14)
+
+### Added
+- **Deployable public demo**:
+  - configuration from environment variables (flag > env > file > default)
+  - `KPIPULSE_PUBLIC_MODE` for synthetic data only, with per-visitor and global trigger limits and a banner
+  - `/healthz` and `/readyz` probes, and graceful shutdown
+  - a distroless image built from the root `Dockerfile`, `render.yaml` (Render Blueprint) and `fly.toml`
+  - see `docs/DEPLOY.md`
+- **Incident summaries** (`internal/summarize`):
+  - a template summary from computed facts, always available
+  - `ClaudeSummarizer` over raw `net/http`: structured JSON output, a grounding check against the facts, retries on 429/5xx/529 and an hourly call budget
+  - asynchronous with a cache keyed by facts, refreshed when the incident materially changes
+  - shown on the incident and root-cause views with copy as Markdown or Slack, `GET`/`POST /api/incidents/{id}/summary`, and Slack Block Kit webhooks
+- **Accuracy evaluation**:
+  - `kpigen -mode=eval` writes labelled datasets
+  - `kpieval` replays them through the real pipeline and scores event- and point-level P/R/F1, false alarms per 10k clean points, delay, and root-cause top-1/top-3
+  - a tuning sweep on a separate split, `-with-llm` for summary grounding and cost, and optional NAB
+  - writes `docs/eval/results.json` and SVG charts
+  - `make eval`, `make eval-update-baseline`, and a CI job that fails if F1 or root-cause top-1 drops by more than 0.02
+  - see `docs/EVALUATION.md`
+- `docs/architecture.svg`, `docs/record-demo.md` and `docs/CASE_STUDY.md`.
+
+### Changed
+- The summary's primary metric is the one the root cause explains, not the first in the incident.
+
 ## [Unreleased]: dashboard redesign and demo mode (2026-12-14)
 
 ### Added

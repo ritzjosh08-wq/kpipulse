@@ -66,10 +66,6 @@ func Replay(ctx context.Context, cfg config.Config, rows []Row, mutedUntil time.
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	type held struct {
-		res detect.Result
-		idx int // position in Series
-	}
 	out := &Replayed{Series: map[string][]Bucket{}}
 	results := map[string][]detect.Result{} // anomalous results keep their segments for root cause
 	pipe := ingest.New(ingest.Options{Shards: cfg.Shards, QueueSize: 1 << 16, Lateness: cfg.Lateness.D()},

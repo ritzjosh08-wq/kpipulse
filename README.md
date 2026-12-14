@@ -5,9 +5,16 @@
 ![dependencies](https://img.shields.io/badge/dependencies-0-success)
 ![coverage](https://img.shields.io/badge/coverage-87.7%25-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![accuracy](https://img.shields.io/badge/event%20F1-0.767-blueviolet)](docs/EVALUATION.md)
+
+<!-- Live demo badge and link go here once the hosted URL exists (see docs/DEPLOY.md). -->
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ritzjosh08-wq/kpipulse)
 
 **Real-time anomaly detection for business KPIs that tells you which segment broke, by how much, and what moved with it. One Go binary, standard library only.**
 
+It finds a KPI break in about 7 seconds, names the responsible segment correctly 84% of the time on a labelled benchmark, and writes the incident up in plain English, with Claude or a built-in template.
+
+<!-- Hero: replace with docs/demo.gif once recorded (shot list: docs/record-demo.md). -->
 ![KPI Pulse overview in dark mode during an EU mobile payment outage: five KPI cards flagged, the revenue chart with its expected band, the active incident and detector health](docs/screenshots/overview-dark.png)
 
 When a KPI breaks, KPI Pulse explains it in one sentence:
@@ -57,13 +64,17 @@ flowchart LR
     S1 & S2 & SN --> SK[sink<br/>waits for related metrics'<br/>shards to reach the bucket]
     SK --> RC[root cause<br/>contribution · JS surprise ·<br/>drill-down · lagged correlation]
     RC --> AM[incident manager<br/>group · dedupe · auto-resolve]
-    AM --> D[async dispatcher<br/>log · webhooks]
+    AM --> SUM[summarizer<br/>template now · Claude async<br/>grounding check · cache · budget]
+    SUM --> D[async dispatcher<br/>log · webhooks · Slack blocks]
+    SUM --> HUB
     SK & AM --> ST[(store<br/>ring buffers + WAL + snapshots)]
     SK & AM --> HUB{{SSE hub<br/>replay ring · Last-Event-ID}}
     DG[demo generator<br/>-demo · /api/demo] -.-> V
     ST & HUB --> API[REST + SSE API]
     API --> UI[dashboard<br/>ES modules · hand-written SVG]
 ```
+
+An exported copy of this diagram for places that do not render Mermaid: [docs/architecture.svg](docs/architecture.svg).
 
 | Package | Responsibility |
 |---|---|
@@ -76,9 +87,11 @@ flowchart LR
 | `internal/store` | In-memory series, WAL with CRC32C framing, snapshots, crash recovery, retention |
 | `internal/api` | Routes; middleware for request ID, logging, recover, CORS, bearer auth, rate limiting and gzip; SSE hub |
 | `internal/metrics` | Hand-written Prometheus counters, gauges and histograms |
-| `internal/config` | JSON configuration with strict validation |
+| `internal/config` | JSON configuration with strict validation; flag > env > file > default |
+| `internal/summarize` | Incident facts, the template summary, `ClaudeSummarizer` over raw `net/http` (structured output, grounding check, retries, budget) and the async cache |
+| `internal/eval` | Labelled datasets, replay through the real pipeline, event/point scoring, root-cause hit rates, tuning sweep, SVG charts |
 | `internal/demo` | The synthetic shop (6 KPIs × region/channel/device, seasonality, scripted incidents) and the live demo runner |
-| `cmd/kpipulse` · `cmd/kpigen` | The server · the data generator, live demo driver and load tester |
+| `cmd/kpipulse` · `cmd/kpigen` · `cmd/kpieval` | The server · the data generator, live demo driver and load tester · the accuracy evaluation and CI gate |
 | `web` | Embedded dashboard: HTML, CSS and ES modules, served from the binary with `go:embed` |
 
 ## How each detector works
