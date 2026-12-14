@@ -1,5 +1,6 @@
 # KPI Pulse
 
+[![Live demo](https://img.shields.io/badge/live%20demo-kpipulse.onrender.com-5b5bd6?logo=render)](https://kpipulse.onrender.com)
 [![ci](https://github.com/ritzjosh08-wq/kpipulse/actions/workflows/ci.yml/badge.svg)](https://github.com/ritzjosh08-wq/kpipulse/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go)
 ![dependencies](https://img.shields.io/badge/dependencies-0-success)
@@ -7,7 +8,8 @@
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![accuracy](https://img.shields.io/badge/event%20F1-0.767-blueviolet)](docs/EVALUATION.md)
 
-<!-- Live demo badge and link go here once the hosted URL exists (see docs/DEPLOY.md). -->
+**Live demo: <https://kpipulse.onrender.com>.** Open **Settings → Trigger incident** to inject an EU mobile payment failure, then watch it get detected and explained. The data is synthetic, and the free instance sleeps when idle, so the first load can take about a minute.
+
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ritzjosh08-wq/kpipulse)
 
 **Real-time anomaly detection for business KPIs that tells you which segment broke, by how much, and what moved with it. One Go binary, standard library only.**
