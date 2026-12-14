@@ -1304,6 +1304,6 @@
     "Labels are windows: every row of an affected segment between an event's start and end has is_anomaly=1 with its anomaly_id, anomaly_type and root_segment (empty when all segments are affected).",
     "Events with is_anomaly=false are conditions the detectors should not alarm on: an ordinary day (seasonal), a weekend, a holiday, and missing-data gaps (no rows at all).",
     "Odd seeds form the tuning split and even seeds the test split.",
-    "The CSV files are generated, not committed: kpieval regenerates them when missing and checks them against the sha256 here."
+    "The CSV files are generated, not committed: kpieval regenerates any that are missing or do not match the sha256 here (the reference was generated on darwin/arm64; other architectures may round the last bit of some values differently)."
   ]
 }

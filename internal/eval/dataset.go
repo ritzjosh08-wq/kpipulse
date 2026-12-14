@@ -479,7 +479,7 @@ func WriteDir(dir string, first uint64, n int, command string) (Manifest, error)
 			"Labels are windows: every row of an affected segment between an event's start and end has is_anomaly=1 with its anomaly_id, anomaly_type and root_segment (empty when all segments are affected).",
 			"Events with is_anomaly=false are conditions the detectors should not alarm on: an ordinary day (seasonal), a weekend, a holiday, and missing-data gaps (no rows at all).",
 			"Odd seeds form the tuning split and even seeds the test split.",
-			"The CSV files are generated, not committed: kpieval regenerates them when missing and checks them against the sha256 here.",
+			"The CSV files are generated, not committed: kpieval regenerates any that are missing or do not match the sha256 here (the reference was generated on darwin/arm64; other architectures may round the last bit of some values differently).",
 		}}
 	byType := map[string]int{}
 	bySplit := map[string]int{}
@@ -534,34 +534,31 @@ func ReadManifest(dir string) (Manifest, error) {
 	return m, nil
 }
 
-// Load returns a seed's rows, regenerating the file when it is missing and
-// checking it against the manifest's hash.
-func Load(dir string, s SeedInfo) ([]Row, error) {
+// Load returns a seed's rows. A file that is missing, edited or does not
+// match the manifest's sha256 is regenerated from its seed and rewritten,
+// so a run always scores what the generator produces. match reports
+// whether the data is byte-identical to the manifest's reference: on
+// another CPU architecture the math library can round the last bit
+// differently, which changes some values slightly but not the labels.
+func Load(dir string, s SeedInfo) (rows []Row, match bool, err error) {
 	path := filepath.Join(dir, s.File)
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		d := Generate(s.Seed)
-		f, err := os.Create(path)
-		if err != nil {
-			return nil, err
+	if b, err := os.ReadFile(path); err == nil {
+		sum := sha256.Sum256(b)
+		if hex.EncodeToString(sum[:]) == s.SHA256 {
+			rows, err := ReadCSV(bytes.NewReader(b))
+			return rows, err == nil, err
 		}
-		err = WriteCSV(f, d.Rows)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return nil, err
-		}
-		b, err = os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
-		return nil, err
+	} else if !os.IsNotExist(err) {
+		return nil, false, err
 	}
-	sum := sha256.Sum256(b)
-	if got := hex.EncodeToString(sum[:]); got != s.SHA256 {
-		return nil, fmt.Errorf("%s: sha256 %s does not match the manifest (%s)", s.File, got[:12], s.SHA256[:12])
+	d := Generate(s.Seed)
+	var buf bytes.Buffer
+	if err := WriteCSV(&buf, d.Rows); err != nil {
+		return nil, false, err
 	}
-	return ReadCSV(bytes.NewReader(b))
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		return nil, false, err
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	return d.Rows, hex.EncodeToString(sum[:]) == s.SHA256, nil
 }

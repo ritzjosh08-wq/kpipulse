@@ -50,6 +50,20 @@ jobs:
           go test -run '^$' -fuzz '^FuzzDecodeNDJSON$' -fuzztime 10s ./internal/ingest
           go test -run '^$' -fuzz '^FuzzFastParse$' -fuzztime 10s ./internal/ingest
 
+  eval:
+    # replays the labelled test datasets through the real pipeline and fails
+    # if ensemble F1 or root-cause top-1 is more than 0.02 below
+    # docs/eval/baseline.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false # no dependencies, so no go.sum to key a cache on
+      - name: accuracy regression gate
+        run: go run ./cmd/kpieval -check | tee -a "$GITHUB_STEP_SUMMARY"
+
   bench:
     runs-on: ubuntu-latest
     steps:

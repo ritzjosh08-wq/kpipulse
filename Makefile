@@ -8,7 +8,7 @@ DATA     ?= ./data
 RATE     ?= 200000
 FUZZTIME ?= 20s
 
-.PHONY: help build run test cover bench fuzz lint demo demo-local loadtest docker clean eval-data eval-nab
+.PHONY: help build run test cover bench fuzz lint demo demo-local loadtest docker clean eval eval-update-baseline eval-data eval-nab
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-11s %s\n",$$1,$$2}'
@@ -52,6 +52,12 @@ loadtest: build ## push RATE points/s for 20 s and print throughput and detectio
 
 docker: ## build the container image
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+eval: ## replay the labelled datasets, write docs/eval, fail if F1 or root-cause top-1 fell >0.02 below the baseline
+	go run ./cmd/kpieval -tune -out docs/eval -check
+
+eval-update-baseline: ## accept the current accuracy as docs/eval/baseline.json (review the diff first)
+	go run ./cmd/kpieval -tune -out docs/eval -update-baseline
 
 eval-data: ## generate the labelled evaluation datasets into testdata/eval (24 seeds)
 	go run ./cmd/kpigen -mode=eval -seed=1 -seeds=24 -out=testdata/eval

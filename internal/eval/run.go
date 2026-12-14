@@ -59,7 +59,10 @@ type Result struct {
 	RootCause RootCauseResult         `json:"root_cause"`
 	Curves    map[string][]CurvePoint `json:"pr_curves,omitempty"` // per detector, offline score sweep
 	Points    int                     `json:"points"`
-	Elapsed   float64                 `json:"-"` // wall time; not saved so results.json is reproducible
+	// DataMatches is false when any dataset regenerated here differs from
+	// the manifest's reference bytes (another CPU architecture).
+	DataMatches bool    `json:"data_matches_manifest"`
+	Elapsed     float64 `json:"-"` // wall time; not saved so results.json is reproducible
 	// Incidents per seed, for the LLM pass (not serialised).
 	Incidents map[uint64][]model.Incident `json:"-"`
 }
@@ -97,10 +100,11 @@ func Run(ctx context.Context, dir string, m Manifest, split string, cfg config.C
 		o.Workers = max(1, runtime.GOMAXPROCS(0)/2)
 	}
 	type out struct {
-		seed SeedInfo
-		rep  *Replayed
-		rows int
-		err  error
+		seed  SeedInfo
+		rep   *Replayed
+		rows  int
+		match bool
+		err   error
 	}
 	outs := make([]out, len(seeds))
 	var wg sync.WaitGroup
@@ -111,18 +115,18 @@ func Run(ctx context.Context, dir string, m Manifest, split string, cfg config.C
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rows, err := Load(dir, s)
+			rows, match, err := Load(dir, s)
 			if err != nil {
 				outs[i] = out{err: err}
 				return
 			}
 			rep, err := Replay(ctx, cfg, rows, s.ScoredFrom)
-			outs[i] = out{seed: s, rep: rep, rows: len(rows), err: err}
+			outs[i] = out{seed: s, rep: rep, rows: len(rows), match: match, err: err}
 		}(i, s)
 	}
 	wg.Wait()
 
-	res := &Result{Split: split, Params: ParamsOf(cfg), Incidents: map[uint64][]model.Incident{},
+	res := &Result{Split: split, Params: ParamsOf(cfg), DataMatches: true, Incidents: map[uint64][]model.Incident{},
 		RootCause: RootCauseResult{ByDepth: map[int][2]int{}}}
 	totals := map[string]*tally{}
 	var names []string
@@ -133,6 +137,7 @@ func Run(ctx context.Context, dir string, m Manifest, split string, cfg config.C
 		}
 		res.Seeds = append(res.Seeds, o2.seed.Seed)
 		res.Points += o2.rows
+		res.DataMatches = res.DataMatches && o2.match
 		rep := o2.rep
 		res.Incidents[o2.seed.Seed] = rep.Incidents
 		if names == nil {

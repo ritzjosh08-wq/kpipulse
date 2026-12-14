@@ -126,19 +126,24 @@ func TestWriteDirAndLoad(t *testing.T) {
 	if err != nil || len(got.Seeds) != 2 || got.Seeds[1].Seed != 4 || got.Seeds[0].SHA256 != m.Seeds[0].SHA256 {
 		t.Fatalf("manifest %+v (%v)", got.Seeds, err)
 	}
-	rows, err := Load(dir, got.Seeds[0])
-	if err != nil || len(rows) != got.Seeds[0].Rows {
-		t.Fatalf("load: %d rows (%v)", len(rows), err)
+	rows, match, err := Load(dir, got.Seeds[0])
+	if err != nil || !match || len(rows) != got.Seeds[0].Rows {
+		t.Fatalf("load: %d rows, match %v (%v)", len(rows), match, err)
 	}
-	// a missing file is regenerated and still matches the hash
+	// a missing or edited file is regenerated and matches again
 	os.Remove(filepath.Join(dir, got.Seeds[1].File))
-	if _, err := Load(dir, got.Seeds[1]); err != nil {
-		t.Fatalf("regenerate: %v", err)
+	if rows, match, err := Load(dir, got.Seeds[1]); err != nil || !match || len(rows) != got.Seeds[1].Rows {
+		t.Fatalf("regenerate missing: %d rows, %v (%v)", len(rows), match, err)
 	}
-	// an edited file is refused
 	os.WriteFile(filepath.Join(dir, got.Seeds[0].File), []byte(strings.Join(CSVHeader, ",")+"\n"), 0o644)
-	if _, err := Load(dir, got.Seeds[0]); err == nil || !strings.Contains(err.Error(), "sha256") {
-		t.Fatalf("edited file: %v", err)
+	if rows, match, err := Load(dir, got.Seeds[0]); err != nil || !match || len(rows) != got.Seeds[0].Rows {
+		t.Fatalf("regenerate edited: %d rows, %v (%v)", len(rows), match, err)
+	}
+	// data from another platform (a different reference hash) is used but flagged
+	other := got.Seeds[0]
+	other.SHA256 = strings.Repeat("0", 64)
+	if rows, match, err := Load(dir, other); err != nil || match || len(rows) != other.Rows {
+		t.Fatalf("other platform: %d rows, %v (%v)", len(rows), match, err)
 	}
 	// a manifest from another generator version is refused
 	b, _ := os.ReadFile(filepath.Join(dir, "MANIFEST.json"))

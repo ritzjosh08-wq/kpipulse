@@ -1,0 +1,29 @@
+{
+  "generator_version": "eval-gen/2",
+  "params": {
+    "threshold": 4,
+    "min_votes": 2,
+    "quorum": 0.45,
+    "cusum_weight": 0.75
+  },
+  "seeds": [
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16,
+    18,
+    20,
+    22,
+    24
+  ],
+  "ensemble_event_f1": 0.767,
+  "ensemble_event_precision": 0.964,
+  "ensemble_event_recall": 0.638,
+  "ensemble_fp_per_10k_clean": 16.5,
+  "rc_top1": 0.842,
+  "rc_top3": 0.895
+}

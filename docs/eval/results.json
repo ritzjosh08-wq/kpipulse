@@ -701,7 +701,8 @@
         }
       ]
     },
-    "points": 828528
+    "points": 828528,
+    "data_matches_manifest": true
   },
   "tuned": {
     "split": "test",
@@ -1113,7 +1114,8 @@
         ]
       }
     },
-    "points": 828528
+    "points": 828528,
+    "data_matches_manifest": true
   },
   "tuned_f1": {
     "split": "test",
@@ -1525,7 +1527,8 @@
         ]
       }
     },
-    "points": 828528
+    "points": 828528,
+    "data_matches_manifest": true
   },
   "sweep": [
     {

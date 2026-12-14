@@ -31,6 +31,10 @@ func (rep *Report) Markdown(w io.Writer) {
 	p := r.Params
 	fmt.Fprintf(w, "### Detection, event level (test split: %d seeds, %d anomaly windows over 2 metrics, %d points)\n\n", len(r.Seeds), ens.Windows, r.Points)
 	fmt.Fprintf(w, "Shipped settings: threshold %.1f, %d votes, quorum %.2f, CUSUM weight %.2f. Grace %s, alarms within %d quiet buckets merge into one event.\n\n", p.Threshold, p.MinVotes, p.Quorum, p.CUSUMWeight, Grace, MergeGap)
+	if !r.DataMatches {
+		fmt.Fprintln(w, "> Note: the datasets were regenerated on this platform and differ in floating-point detail from MANIFEST.json's reference, so numbers can differ slightly from docs/eval.")
+		fmt.Fprintln(w)
+	}
 	fmt.Fprintln(w, "| Detector | Precision | Recall | F1 | FP / 10k clean points | Delay median | Delay p90 | Point-level F1 |")
 	fmt.Fprintln(w, "|---|---:|---:|---:|---:|---:|---:|---:|")
 	for _, d := range r.Detectors {

@@ -119,6 +119,23 @@ When the ensemble flags a top-level metric, the sink first waits until the shard
 
 An incident resolves automatically after 5 quiet buckets.
 
+## Accuracy
+
+Measured with `make eval`: 24 labelled two-day datasets (spikes, dips, level shifts, drifts and variance bursts, 60% confined to one segment, plus weekends, holidays and data gaps). They are replayed through the real pipeline and scored on the held-out test split. Method, per-detector tables and charts: [docs/EVALUATION.md](docs/EVALUATION.md).
+
+| Ensemble, test split (80 anomaly windows) | Value |
+|---|---:|
+| Event precision | 0.964 |
+| Event recall | 0.638 |
+| Event F1 | 0.767 |
+| False-alarm events (12 test days × 2 metrics) | 3 |
+| Median time to detect | 1 min |
+| Root cause top-1 (top-3), localized incidents | 84.2% (89.5%) |
+
+- **Where it is strong.** Spikes and variance bursts are caught 32 of 32 within 2 minutes, and dips 12 of 16.
+- **Where it is weak.** Gradual drifts are caught 0 of 16 and level shifts 7 of 16. EWMA, robust z and seasonal adapt to slow change, and CUSUM, which does see it, can't outvote them. Letting CUSUM vote alone finds 15 of 16 drifts but turns 3 false alarms into 66, so the shipped settings keep precision. The tuning sweep and that decision are in the evaluation doc.
+- **Regression gate.** CI fails if F1 or root-cause top-1 falls more than 0.02 below [docs/eval/baseline.json](docs/eval/baseline.json).
+
 ## Benchmarks
 
 Measured on an Apple M5 Pro (15 cores) with Go 1.27.5, using `make bench` and `make loadtest`.
@@ -286,6 +303,8 @@ Under backpressure the handler stops at the first refused point and returns `503
 - **Long history.** Downsampled tiers (1m → 1h → 1d) and a columnar export for months of data.
 - **More context in root cause.** Deploys and feature flags as change events that can be correlated with incidents.
 - **Alert routing.** Per-team rules, silences and maintenance windows; Slack and PagerDuty sinks.
+- **Slow-change detection.** CUSUM on seasonally adjusted residuals with a calendar-aware baseline, so drifts are caught without weekend and holiday alarms (0/16 drifts today; see [docs/EVALUATION.md](docs/EVALUATION.md)).
+- **"No data" alerts.** A stopped feed currently reads as a drop to zero on sum metrics; it should be its own alert.
 - **Dashboard.** Saved views, sharing links that capture the time range and filters, and per-user preferences on the server.
 
 ## License
