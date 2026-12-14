@@ -126,6 +126,9 @@ export async function loadIncidents() {
     const list = await api("/api/incidents?limit=1000");
     state.incidents = list;
     state.incident = new Map(list.map((i) => [i.id, i]));
+    // an incident's last anomalous bucket is data-clock evidence too, so
+    // "x min ago" is right even before the KPIs arrive
+    for (const i of list) noteLatest(i.end);
     state.incidentsError = null;
   } catch (err) {
     state.incidentsError = err;
@@ -136,6 +139,7 @@ export async function loadIncidents() {
 
 /** upsertIncident applies an incident update (from SSE or an action). */
 export function upsertIncident(inc) {
+  noteLatest(inc.end);
   const had = state.incident.has(inc.id);
   state.incident.set(inc.id, inc);
   if (had) state.incidents = state.incidents.map((i) => (i.id === inc.id ? inc : i));

@@ -663,3 +663,9 @@ dialog[open] { animation: dialog-in var(--duration-base) var(--ease-out); }
 .kpi-section { container-type: inline-size; }
 @container (min-width: 1100px) { .kpi-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @container (min-width: 640px) and (max-width: 1099.98px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* narrow KPI cards (six across): the status pill shrinks to its dot */
+.kpi-grid > * { container-type: inline-size; }
+@container (max-width: 199.98px) {
+  .kpi-top .badge { padding: 0; width: 18px; height: 18px; justify-content: center; }
+  .kpi-top .badge-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

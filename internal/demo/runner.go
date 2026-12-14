@@ -23,7 +23,7 @@ type RunnerOptions struct {
 	Sink      Sink
 	Speed     float64       // simulated minutes per real minute (default 30)
 	Backfill  time.Duration // history generated at once on start (default 26h)
-	Incident  time.Duration // how long a triggered incident lasts, simulated (default 20m)
+	Incident  time.Duration // how long a triggered incident lasts, simulated (default 45m: 90s at 30x)
 	Seed      uint64
 	PerBucket int                      // points per metric and segment per minute (default 1)
 	Now       func() time.Time         // wall clock (default time.Now)
@@ -96,7 +96,7 @@ func NewRunner(o RunnerOptions) *Runner {
 		o.Backfill = 26 * time.Hour
 	}
 	if o.Incident <= 0 {
-		o.Incident = 20 * time.Minute
+		o.Incident = 45 * time.Minute
 	}
 	if o.PerBucket <= 0 {
 		o.PerBucket = 1

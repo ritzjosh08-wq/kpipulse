@@ -1,88 +1,65 @@
 # Two-minute demo: a payment gateway outage
 
-**Scenario.** The payment gateway starts failing for mobile checkouts in region=EU:
-- EU/mobile revenue and orders collapse (about −94%)
-- checkout errors spike
-- checkout latency rises
-
-KPI Pulse should flag revenue within a bucket or two and name `region=EU / channel=mobile` as the cause. It should also point to the correlated `checkout_errors` spike.
+**The story.** The payment gateway starts failing for mobile checkouts in region=EU. EU mobile orders, revenue and conversion collapse, checkout errors spike and p95 latency rises. KPI Pulse should open one incident across those KPIs within seconds and name `region = EU → channel = mobile` as the cause.
 
 ## 0:00 Start
 
 ```bash
-docker compose -f deploy/docker-compose.yml up --build   # or: make demo
+go run ./cmd/kpipulse -demo        # or: make demo-local
 ```
 
-Without Docker, run `make demo-local` instead. Either way, two processes start:
+Open http://localhost:8080. The sidebar shows a **Demo data · 30×** pill. The server first generates 26 hours of history, about 110k points in a second or two, so every detector (including the seasonal one, which needs a full day) is warm. Then it streams one simulated minute every 2 seconds. Anomalies in the generated history are muted.
 
-- **kpipulse** on http://localhost:8080.
-- **kpigen**, which waits for `/readyz` and then streams data. First it backfills **48 hours** of history (about 170k points in under a second) so the detectors and seasonal profiles are warm. Then it streams live traffic at **30×**, one simulated minute every 2 seconds.
+## 0:10 Normal traffic
 
-kpigen logs:
+The **Overview** shows six KPI cards with sparklines and a change vs yesterday. Below them, revenue is plotted with its expected band. The band follows the daily cycle because the seasonal detector learned it. Detector health shows all four detectors warm, and nothing is firing.
 
-```text
-backfill done: 172800 points in 140ms
-streaming at 30x; payment-outage incident (...) at 14:10 for 25m0s
-```
+*Talking point:* four detectors (EWMA, robust z, seasonal and CUSUM) vote with weights. A bucket is flagged only when at least 45% of the warm weight and two detectors agree, which is why noise stays quiet.
 
-Open http://localhost:8080.
+## 0:20 Trigger the outage
 
-## 0:15 Normal traffic
+Go to **Settings**, keep *EU mobile payment failure* selected and press **Trigger incident**. You can also use the command palette: ⌘K, type "trigger". Then switch back to the Overview (`g o`).
 
-The **Overview** shows five KPI cards with sparklines and expected bands. The values move with the time of day, and the bands follow them because the seasonal detector learned the daily shape during the backfill. Nothing is flagged.
-
-*Talking point:* there are four detectors (EWMA, RobustZ, Seasonal and CUSUM), and a bucket is flagged only when they agree in a weighted vote. That is why ordinary noise stays quiet.
-
-## 0:20 The outage starts
-
-kpigen prints `14:10  incident payment-outage starts` (the time depends on when you start). Within one or two buckets, about 2 to 4 seconds of wall time:
-
-- `checkout_errors` and `latency_ms` turn red, then `revenue` and `orders` do.
-- A toast announces a **critical incident**, and the Incidents panel shows it with a growing timeline bar for each metric.
+Within about 7 seconds:
+- checkout errors, conversion rate, orders, p95 latency and revenue flip to **Anomaly**
+- a **critical incident** toast appears, and the Incidents badge counts it
+- anomaly markers and a shaded window appear on the revenue chart
 
 ## 0:40 Root cause
 
-Click the incident. The drawer shows:
+Open **Root cause** (`g r`). It shows:
 
-- **Summary**, headlined by whichever KPI moved most (orders or revenue): *"orders dropped 19.2% (153 vs 189 expected). region=EU / channel=mobile explains 84% of the change: 2.1 vs 32.5 expected (−93.6%). Revenue moves with orders in the same bucket, r = 0.93."*
-- **Drill path**: `region=EU` → `channel=mobile`. The drill-down went into EU because EU/mobile *concentrates* the problem; EU/web is fine.
-- **Waterfall**: each segment's contribution to the revenue drop. EU/mobile dominates, and every other segment is close to zero.
-- **Correlated metrics**: `revenue` (r ≈ 0.93), `checkout_errors` (r ≈ −0.8) and `latency_ms` (r ≈ −0.8), all in the same bucket. Errors went up exactly as orders and revenue went down.
-- **Breakdown by dimension**: region=EU carries about 92% of the change, and channel=mobile about 82%.
+- **Headline**: *"Checkout errors are up 456% vs expected. 97% of the rise comes from region = EU, channel = mobile."*
+- **Drill breadcrumb**: All → region = EU → channel = mobile. Click any level. At *All*, switch between the region, device and channel splits.
+- **Contribution waterfall**: from expected, through each segment's change, to actual. EU carries almost all of it.
+- **Segment table**: expected, actual, change, share of change and surprise. Rows with sub-segments drill in on click or Enter.
+- **Correlated signals**: p95 latency moves with errors in the same minute (r ≈ +0.9), while conversion, orders and revenue move against them. Each card has a mini overlay chart.
 
-*Talking point:* the cause is computed in three steps.
-1. Counterfactual contributions answer "how much of the gap does this segment explain?".
-2. Jensen–Shannon surprise ranks dimensions, so a small segment with a large relative shift still surfaces.
-3. Residual cross-correlation finds which related metrics moved with the KPI.
+*Talking point:* within region=EU, the drill-down picks the child dimension that concentrates the change. Mobile fails as a whole, so it shows channel=mobile, not an even ios/android split.
 
 ## 1:20 Act on it
 
-- Press **Acknowledge** in the drawer. Its state changes for every connected client through the SSE stream.
-- Open the **revenue** KPI view. The chart shows the expected band, the anomaly markers and the incident shading. Drag across the chart to zoom, and switch the detector drop-down to compare what each detector saw.
-
-The Incidents list may also show one resolved *warning* from the first hours of the backfill. Until the seasonal detectors have seen a full day, only EWMA and RobustZ are warm, and a single noisy night-time latency bucket can satisfy both of them. This is a known warm-up effect.
+Open **Incidents** and click the row. The slide-over shows the summary, the anomaly window per metric and the lifecycle timeline. Press **Acknowledge**: the state changes for every connected client over SSE. Set your name in Settings first to see it on the timeline.
 
 ## 1:40 Recovery
 
-After 25 simulated minutes (about 50 seconds) kpigen prints `incident payment-outage ends`. The metrics return to their bands, and five quiet buckets later the incident **auto-resolves**.
-
-## 1:50 Under the hood
-
-```bash
-curl -s localhost:8080/metrics | grep -E 'points_ingested|anomalies_total|pipeline_latency_seconds_count'
-curl -s localhost:8080/api/incidents | head -c 600
-```
-
-To show durability, restart the server with `docker compose restart kpipulse`. The snapshot and WAL replay bring back the series, the incident and its acknowledgement, and the learned baselines.
+The injected failure lasts 45 simulated minutes (about 90 seconds). The KPIs return to their bands, and five quiet buckets later the incident auto-resolves.
 
 ## Variations
 
 ```bash
-# A different incident
-docker compose -f deploy/docker-compose.yml run --rm kpigen -mode=live -target=http://kpipulse:8080 -scenario=traffic-drop -speed=30
+# The other scenarios: Settings → "Incident to inject", or
+curl -X POST localhost:8080/api/demo/incident -d '{"scenario":"latency-regression"}'
+curl -X POST localhost:8080/api/demo/incident -d '{"scenario":"traffic-drop"}'
 
-# Protect the API with a bearer token (the dashboard asks for it in Settings)
-KPIPULSE_AUTH_TOKEN=s3cret docker compose -f deploy/docker-compose.yml up
+# Faster or slower time
+go run ./cmd/kpipulse -demo -demo-speed 60
+
+# The same story through the external generator, in Docker (two days of history)
+make demo
+
+# Protect the API with a bearer token (enter it in Settings → Access)
+go run ./cmd/kpipulse -demo -auth-token s3cret
 
 # Throughput and detection latency
 make loadtest RATE=500000

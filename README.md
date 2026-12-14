@@ -3,31 +3,42 @@
 [![ci](https://github.com/ritzjosh08-wq/kpipulse/actions/workflows/ci.yml/badge.svg)](https://github.com/ritzjosh08-wq/kpipulse/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go)
 ![dependencies](https://img.shields.io/badge/dependencies-0-success)
-![coverage](https://img.shields.io/badge/coverage-87.9%25-brightgreen)
+![coverage](https://img.shields.io/badge/coverage-87.7%25-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**A real-time KPI anomaly detection and root-cause engine in one Go binary, built on the standard library only.**
+**Real-time anomaly detection for business KPIs that tells you which segment broke, by how much, and what moved with it. One Go binary, standard library only.**
 
-KPI Pulse ingests business metrics (revenue, orders, sessions, checkout errors, latency) with arbitrary dimensions. It aggregates them into event-time buckets and scores every bucket with four detectors and a weighted vote. When a KPI breaks, it explains why, in a sentence like this one:
+![KPI Pulse overview in dark mode during an EU mobile payment outage: five KPI cards flagged, the revenue chart with its expected band, the active incident and detector health](docs/screenshots/overview-dark.png)
 
-> revenue dropped 19.7% ($8,600 vs $10,716 expected). **region=EU / channel=mobile** explains 82% of the change: $114 vs $1,838 expected (−93.8%). **checkout_errors** moves with revenue in the same bucket, r = −0.96.
+When a KPI breaks, KPI Pulse explains it in one sentence:
 
-It ships with:
-- a live dashboard
-- a REST and Server-Sent Events API
-- a crash-safe write-ahead log
-- incident management with webhooks
-- Prometheus metrics
-- a load generator that measures detection latency end to end
+> **Checkout errors are up 456% vs expected. 97% of the rise comes from region = EU, channel = mobile.** p95 latency moves with it in the same minute (r = +0.91); conversion rate, orders and revenue move against it.
 
-![Demo: a payment gateway outage in EU/mobile detected and explained live](docs/demo.gif)
-
-<sub>*GIF placeholder: record `make demo` following [docs/DEMO.md](docs/DEMO.md) and save it as `docs/demo.gif`.*</sub>
+## Quick start
 
 ```bash
-make demo         # Docker: kpipulse + a live payment-outage scenario on http://localhost:8080
-make demo-local   # the same without Docker
+git clone https://github.com/ritzjosh08-wq/kpipulse && cd kpipulse
+go run ./cmd/kpipulse -demo
+# open http://localhost:8080/settings and click "Trigger incident"
 ```
+
+`-demo` starts a built-in shop: six KPIs split by region, channel and device, with daily seasonality and noise. It generates 26 hours of history so the detectors are warm, then streams live at 30× speed. **Trigger incident** injects an EU mobile payment failure. It is detected and explained in about 7 seconds (CI asserts under 30).
+
+Prefer Docker? `make demo` runs the same story through the external data generator.
+
+## Features
+
+- **Four detectors and a vote.** EWMA, robust z-score (median/MAD), a seasonal decomposition and CUSUM score every bucket. A weighted ensemble flags only what they agree on: 0.014% false positives on pure noise.
+- **Root cause, not just alerts.** Segment contributions, Jensen–Shannon surprise to rank dimensions, a drill-down that only follows segments that concentrate the change, and lagged correlations between residuals.
+- **Incidents with a lifecycle.** Anomalies across metrics are grouped into one incident with a timeline, acknowledge and resolve actions, and webhooks with retry and backoff.
+- **A dashboard you can demo.** Overview, metric explorer, incidents table with slide-over detail, and the root-cause view: headline, waterfall, drill breadcrumb, segment table and correlated signals. It has a command palette (⌘K), keyboard shortcuts, live updates over SSE, and light and dark themes.
+- **Built to run.** Sharded pipeline at 2M points/s with p99 detection latency around 3 ms, a crash-safe write-ahead log with snapshots, Prometheus metrics, pprof, bearer auth, rate limiting, and a distroless Docker image.
+
+| Root cause | Incident detail (light theme) |
+|---|---|
+| ![Root cause view: plain-English headline, drill breadcrumb All → region = EU → channel = mobile, contribution waterfall and segment table](docs/screenshots/root-cause-dark.png) | ![Incident slide-over: root cause summary, anomaly window chart and lifecycle timeline](docs/screenshots/incident-light.png) |
+
+![Overview in the light theme](docs/screenshots/overview-light.png)
 
 ## Architecture
 
@@ -49,8 +60,9 @@ flowchart LR
     AM --> D[async dispatcher<br/>log · webhooks]
     SK & AM --> ST[(store<br/>ring buffers + WAL + snapshots)]
     SK & AM --> HUB{{SSE hub<br/>replay ring · Last-Event-ID}}
+    DG[demo generator<br/>-demo · /api/demo] -.-> V
     ST & HUB --> API[REST + SSE API]
-    API --> UI[dashboard<br/>vanilla JS + SVG]
+    API --> UI[dashboard<br/>ES modules · hand-written SVG]
 ```
 
 | Package | Responsibility |
@@ -65,8 +77,9 @@ flowchart LR
 | `internal/api` | Routes; middleware for request ID, logging, recover, CORS, bearer auth, rate limiting and gzip; SSE hub |
 | `internal/metrics` | Hand-written Prometheus counters, gauges and histograms |
 | `internal/config` | JSON configuration with strict validation |
+| `internal/demo` | The synthetic shop (6 KPIs × region/channel/device, seasonality, scripted incidents) and the live demo runner |
 | `cmd/kpipulse` · `cmd/kpigen` | The server · the data generator, live demo driver and load tester |
-| `web` | Embedded dashboard |
+| `web` | Embedded dashboard: HTML, CSS and ES modules, served from the binary with `go:embed` |
 
 ## How each detector works
 
@@ -96,7 +109,7 @@ When the ensemble flags a top-level metric, the sink first waits until the shard
 
    Average metrics such as latency track sums and counts separately, so the counterfactual is exact.
 2. **Surprise.** The Jensen–Shannon divergence between the expected and the actual share distribution of each dimension. Dimensions are ranked by it, so a small segment with a large relative shift beats a large segment that merely moved with the total.
-3. **Drill-down.** The analysis recurses into the top segment of the top dimension, up to 2 levels deep. A child is added to the path only if it *concentrates* the problem: its normalised lift `(contrib_child/contrib_parent − share_child) / (1 − share_child)` must be at least 0.5. A uniform failure across a parent therefore does not produce a misleading path.
+3. **Drill-down.** The analysis recurses into the top segment of the top dimension, up to 2 levels deep. Inside it, the child dimension with the highest normalised lift `(contrib_child/contrib_parent − share_child) / (1 − share_child)` is chosen. Within region=EU, a mobile-only failure is then attributed to channel=mobile rather than to an even ios/android split. The child joins the path only if its lift is at least 0.5, so a uniform failure across a parent does not produce a misleading path.
 4. **Correlation.** Pearson correlation between the **residuals** (actual − expected) of each related metric and those of the target, at lags −10 to +10 buckets. A non-zero lag must beat lag 0 by 0.05 to be reported. Residuals are already free of seasonality, and an incident is a *run* of residuals; differencing would reduce it to two noisy spikes.
 
 **Incidents.** Anomalies that overlap an active incident's time span join it, so one outage moving revenue, orders and checkout_errors is one incident. The headline root cause is the most explanatory report seen so far:
@@ -138,6 +151,7 @@ Latency runs from the moment a bucket can close (its end plus the lateness) to t
 | NDJSON decode per point (fast path) | 221 ns, 479 MB/s | 3.0 |
 | Pipeline submit (validate, intern, route) | 351 ns | 1 |
 | Root-cause analysis (3 dims, drill, 4 correlations) | 9.2 µs | 262 |
+| LTTB downsampling for charts (2,880 → 400 points) | 18 µs | 2 |
 | WAL append (CRC32C, buffered) | 4.0 µs | 1 |
 | Counter inc · histogram observe | 1.5 ns · 6.4 ns | 0 |
 
@@ -152,6 +166,7 @@ Requires Go 1.22+ and nothing else.
 
 ```bash
 make run                                                  # kpipulse on :8080, state in ./data
+bin/kpipulse -demo -demo-speed 60                         # built-in demo shop, 60x time compression
 bin/kpipulse -config my.json -data-dir /var/lib/kpipulse -pprof -auth-token "$TOKEN"
 bin/kpipulse -replay history.csv -speed max               # backfill from CSV: ts,metric,value,dim...
 bin/kpigen -mode csv -out demo.csv -backfill 48h -duration 2h -scenario payment-outage -incident-at 30m
@@ -170,17 +185,25 @@ EOF
 
 `ts` accepts RFC 3339 or unix seconds/milliseconds. The response is `202 {accepted, rejected, dropped, errors}`.
 
+Every error has the same shape, and the request ID is also sent as `X-Request-ID` and shown in the dashboard's error states:
+
+```json
+{"error": {"code": "not_found", "message": "incident not found"}, "request_id": "f3a9c1d2e4b5a6c7"}
+```
+
 Under backpressure the handler stops at the first refused point and returns `503` with `Retry-After`. The dropped points are exactly the tail of the batch, so a client can resend that tail without creating duplicates.
 
 | Method | Path | |
 |---|---|---|
 | `POST` | `/api/ingest` | NDJSON or JSON array |
 | `GET` | `/api/kpis` · `/api/kpis/{name}` | Metric metadata, latest value, detector states |
-| `GET` | `/api/kpis/{name}/series?from&to&step&detector` | Values with the expected band and anomalies |
+| `GET` | `/api/kpis/{name}/series?from&to&step&detector&max_points` | Values with the expected band and anomalies; `max_points` downsamples with LTTB and always keeps anomalies |
 | `GET` | `/api/anomalies?metric&severity&since&limit` | Newest first |
 | `GET` | `/api/incidents?state` · `/api/incidents/{id}` | With root cause, timeline and anomalies |
 | `POST` | `/api/incidents/{id}/ack` · `/api/incidents/{id}/resolve` | |
-| `GET` | `/api/stream` | SSE events `point`, `anomaly`, `incident`, `alert` and `reset`; resume with `Last-Event-ID` |
+| `GET` | `/api/demo` | Demo mode status: running, data clock, scenarios, injected incidents |
+| `POST` | `/api/demo/start` · `/api/demo/stop` · `/api/demo/incident {"scenario"}` | Control demo mode; scenarios are `payment-outage`, `traffic-drop` and `latency-regression` |
+| `GET` | `/api/stream` | SSE events `point`, `anomaly`, `incident`, `alert`, `demo` and `reset`; resume with `Last-Event-ID` |
 | `GET` | `/metrics` · `/healthz` · `/readyz` · `/debug/pprof/` | |
 
 ## Observability
@@ -197,7 +220,8 @@ Under backpressure the handler stops at the first refused point and returns `503
 
 ## Testing
 
-- `go test -race ./...` passes with **87.9%** statement coverage, and every package has table-driven tests.
+- `go test -race ./...` passes with **87.7%** statement coverage, and every package has table-driven tests.
+- **Dashboard.** A test walks the ES module graph from `js/main.js` and fails on a broken import or an orphaned file. Every page was audited in both themes for unnamed controls, duplicate IDs, heading order and WCAG AA text contrast.
 - **End-to-end test.** Seven hours of data with an EU/mobile outage go through 4 shards. The test checks that:
   - the root-cause path is region=eu / channel=mobile
   - checkout_errors is correlated
@@ -213,7 +237,7 @@ Under backpressure the handler stops at the first refused point and returns `503
   - fuzz smoke tests
   - a benchmark smoke run and a 10 s load test
   - a Docker build
-  - a container demo smoke test that asserts the outage is attributed to `channel=mobile`
+  - two container smoke tests: the kpigen outage is attributed to `channel=mobile`, and `-demo` mode detects and explains a triggered incident as `region=EU / channel=mobile` within 30 s
 
 ## Design decisions and trade-offs
 
@@ -244,11 +268,26 @@ Under backpressure the handler stops at the first refused point and returns `503
 - *What it gives up.* Ad-hoc queries over long history, concurrent writers and replication.
 - *Next step at scale.* Beyond one node, or for months of history, keep the WAL as the ingest log and ship compacted segments to a columnar store (ClickHouse, or Parquet on object storage).
 
+**Why no frontend framework or build step.**
+- *What it buys.* The UI is about 4,400 lines of HTML, CSS and ES modules, 61 KB gzipped, embedded in the binary. There is no `node_modules`, no bundler and no CDN. The Go toolchain builds everything, and `-web-dir` serves the files from disk for live editing.
+- *How it stays organised.* A small router with a page contract (`mount` → `{unmount, update}`), an event bus for shared state, design tokens in CSS custom properties for both themes, and container queries for layout.
+- *Charts.* Hand-written SVG (time series with bands, zoom and crosshair; sparklines; bars and a waterfall), each with a screen-reader table. The server downsamples with LTTB, so the browser never draws more points than it has pixels.
+- *What it costs.* No component library: focus traps, a command palette and toasts are written by hand. Past a few more pages, a typed component framework would pay for itself.
+
 **Smaller choices.**
 - Correlation uses residuals rather than raw values, so a shared daily cycle does not pass for causation.
 - Detectors warm up for 60 buckets before voting, because early variance estimates run low.
-- Buckets close on event time (watermark = max timestamp − lateness), not wall time, so replays and live traffic behave the same.
+- Buckets close on event time (watermark = max timestamp − lateness), not wall time, so replays, compressed demo time and live traffic behave the same.
+- Demo mode mutes anomalies in its generated history: detectors still learning would only add noise to the incident list.
+
+## Roadmap
+
+- **Multi-node.** Shard by metric across nodes with a consistent-hash ring, and ship WAL segments to object storage.
+- **Long history.** Downsampled tiers (1m → 1h → 1d) and a columnar export for months of data.
+- **More context in root cause.** Deploys and feature flags as change events that can be correlated with incidents.
+- **Alert routing.** Per-team rules, silences and maintenance windows; Slack and PagerDuty sinks.
+- **Dashboard.** Saved views, sharing links that capture the time range and filters, and per-user preferences on the server.
 
 ## License
 
-MIT
+MIT. Inter is used under the SIL Open Font License (see `web/assets/fonts/OFL.txt`).

@@ -13,7 +13,7 @@ export const sevBadge = (s) => `<span class="badge ${esc(s)}">${SEV[s] || esc(s)
 const STATES = { open: "Open", acknowledged: "Acknowledged", resolved: "Resolved" };
 export const stateBadge = (s) => `<span class="badge ${esc(s)}">${STATES[s] || esc(s)}</span>`;
 const STATUS = { healthy: "Healthy", warning: "Warning", anomaly: "Anomaly" };
-export const statusPill = (s) => `<span class="badge ${esc(s)}">${STATUS[s] || esc(s)}</span>`;
+export const statusPill = (s) => `<span class="badge ${esc(s)}" title="${STATUS[s] || esc(s)}"><span class="badge-text">${STATUS[s] || esc(s)}</span></span>`;
 
 /**
  * deltaHTML renders a change with an arrow, coloured by whether it is good

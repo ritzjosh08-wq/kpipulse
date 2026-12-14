@@ -41,12 +41,8 @@ lint: ## gofmt, vet and staticcheck (if installed)
 demo: ## the payment-outage demo in Docker: kpipulse + kpigen on http://localhost:8080
 	$(COMPOSE) up --build
 
-demo-local: build ## the same demo without Docker (Ctrl-C stops both)
-	@rm -rf $(DATA)-demo
-	@bin/kpipulse -addr $(ADDR) -data-dir $(DATA)-demo & pid=$$!; \
-	trap "kill $$pid" EXIT INT TERM; \
-	bin/kpigen -mode live -target http://localhost$(ADDR) -scenario payment-outage -backfill 48h -speed 30 -incident-at 10m -incident-for 25m; \
-	wait $$pid
+demo-local: build ## built-in demo mode without Docker: open http://localhost:8080/settings and trigger an incident
+	bin/kpipulse -addr $(ADDR) -demo
 
 loadtest: build ## push RATE points/s for 20 s and print throughput and detection latency
 	@bin/kpipulse -config deploy/loadtest.json -addr 127.0.0.1:18080 -log-level warn & pid=$$!; \
