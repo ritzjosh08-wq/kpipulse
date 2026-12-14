@@ -83,12 +83,16 @@ export class BarChart {
     let lo = 0, hi = 0;
     for (const s of spans) { lo = Math.min(lo, s.a, s.b); hi = Math.max(hi, s.a, s.b); }
     if (this.o.waterfall) {
-      // zoom in on the part that moves: start the axis near the smallest total
-      const totals = spans.filter((_, i) => this.items[i].kind === "total").map((s) => s.b);
-      const floor = Math.min(...spans.map((s) => Math.min(s.a, s.b)));
-      if (totals.length && floor > 0) lo = Math.max(0, floor - (hi - floor) * 0.6);
+      // When the steps are small next to the totals, start the axis near
+      // the lowest point the steps reach so they stay readable (the
+      // totals' labels carry their full values).
+      const steps = spans.filter((_, i) => this.items[i].kind !== "total");
+      const floor = Math.min(...spans.map((s, i) => (this.items[i].kind === "total" ? s.b : Math.min(s.a, s.b))));
+      const travel = Math.max(...steps.map((s) => Math.max(s.a, s.b)), floor) - floor;
+      if (steps.length && floor > 0 && travel < hi * 0.5) lo = Math.max(0, floor - Math.max(travel, hi * 0.05) * 1.2);
     }
     const yt = niceTicks(lo, hi, Math.max(2, Math.round(h / 56)));
+    this.broken = !!this.o.waterfall && yt.min > 0;
     const yLabels = yt.ticks.map(fmt);
     const m = { l: Math.min(72, 12 + Math.max(...yLabels.map((s) => s.length)) * 6.4), r: 8, t: 20, b: 30 };
     const n = Math.max(1, spans.length);
@@ -104,10 +108,12 @@ export class BarChart {
     let s = `<g class="grid">${yt.ticks.map((t) => `<line x1="${m.l}" x2="${w - m.r}" y1="${Math.round(y(t)) + 0.5}" y2="${Math.round(y(t)) + 0.5}"/>`).join("")}</g>`;
     s += `<g class="axis">${yt.ticks.map((t) => `<text x="${m.l - 8}" y="${y(t) + 3.5}" text-anchor="end">${esc(fmt(t))}</text>`).join("")}`;
     s += this.items.map((it, i) => (i % every ? "" : `<text x="${cx(i)}" y="${h - 10}" text-anchor="middle">${esc(short(it.label))}</text>`)).join("") + `</g>`;
+    if (this.broken) s += `<text class="axis-note" x="${w - m.r}" y="11" text-anchor="end">axis starts at ${esc(fmt(yt.min))}</text>`;
     if (yt.min < 0) s += `<line class="zero" x1="${m.l}" x2="${w - m.r}" y1="${Math.round(y(0)) + 0.5}" y2="${Math.round(y(0)) + 0.5}"/>`;
     spans.forEach((sp, i) => {
       const it = this.items[i];
-      const top = y(Math.max(sp.a, sp.b)), bot = y(Math.min(sp.a, sp.b));
+      const clamp = (v) => Math.max(m.t, Math.min(h - m.b, v));
+      const top = clamp(y(Math.max(sp.a, sp.b))), bot = clamp(y(Math.min(sp.a, sp.b)));
       const color = it.color || (it.kind === "total" ? "var(--chart-expected)" : it.value < 0 ? "var(--danger)" : "var(--success)");
       s += `<rect class="bar" data-i="${i}" x="${(cx(i) - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, bot - top).toFixed(1)}" rx="3" fill="${color}"${it.clickable === false || !this.o.onClick ? "" : ' style="cursor:pointer"'}/>`;
       if (this.o.waterfall && i < spans.length - 1) {
