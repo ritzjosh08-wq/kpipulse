@@ -1,0 +1,95 @@
+{
+  "facts": {
+    "incident_id": "inc-0007",
+    "metric": "checkout_conversion",
+    "other_metrics": [
+      "orders"
+    ],
+    "window_start": "2026-12-14T14:05:00Z",
+    "window_end": "2026-12-14T14:50:00Z",
+    "duration_minutes": 46,
+    "status": "open",
+    "severity": "critical",
+    "direction": "drop",
+    "actual": 0.0219,
+    "expected": 0.0321,
+    "deviation_pct": -31.8,
+    "anomaly_count": 3,
+    "detectors": [
+      {
+        "name": "cusum",
+        "votes": 2,
+        "peak_score": 8.7
+      },
+      {
+        "name": "ewma",
+        "votes": 2,
+        "peak_score": 8.7
+      },
+      {
+        "name": "robust_z",
+        "votes": 2,
+        "peak_score": 8.7
+      },
+      {
+        "name": "seasonal",
+        "votes": 1,
+        "peak_score": 6.1
+      }
+    ],
+    "top_segments": [
+      {
+        "segment": "region=eu",
+        "actual": 0.011,
+        "expected": 0.0318,
+        "contribution_pct": 81.2,
+        "surprise": 0.061
+      },
+      {
+        "segment": "region=eu / channel=mobile",
+        "actual": 0.004,
+        "expected": 0.031,
+        "contribution_pct": 74.4,
+        "surprise": 0.058
+      },
+      {
+        "segment": "device=ios",
+        "actual": 0.02,
+        "expected": 0.031,
+        "contribution_pct": 40.2,
+        "surprise": 0.002
+      }
+    ],
+    "drill_down": [
+      "region=eu",
+      "channel=mobile"
+    ],
+    "correlated": [
+      {
+        "metric": "payment_errors",
+        "r": -0.91,
+        "lag_minutes": 2,
+        "relation": "leads"
+      },
+      {
+        "metric": "orders",
+        "r": 0.88,
+        "lag_minutes": 0,
+        "relation": "moves with"
+      }
+    ]
+  },
+  "summary": {
+    "headline": "checkout_conversion dropped 31.8% in region=eu (critical)",
+    "narrative": "From 14:05 to 14:50 UTC (46 min), checkout_conversion was 0.0219 against an expected 0.0321 (-31.8%). cusum, ewma, robust_z and seasonal flagged 3 anomalous buckets. region=eu accounts for 81.2% of the change (0.011 vs 0.0318 expected). payment_errors moved first (r = -0.91, 2 min apart).",
+    "likely_cause": "Something specific to region=eu: it explains 81.2% of the change.",
+    "suggested_checks": [
+      "Check deploys, config and feature-flag changes that touch region=eu since 14:05 UTC.",
+      "Look at payment_errors over the same window to see whether it is the cause or another symptom.",
+      "Confirm checkout_conversion data is still arriving for every segment, to rule out a pipeline gap."
+    ],
+    "source": "template",
+    "generated_at": "2026-12-14T15:00:00Z",
+    "facts_hash": "c904eacf15a44716"
+  }
+}

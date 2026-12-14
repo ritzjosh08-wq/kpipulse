@@ -1,0 +1,3 @@
+{"id":"inc-0003","state":"acknowledged","severity":"info","fingerprint":"signups|ewma","start":"2026-12-14T03:10:00Z","end":"2026-12-14T03:10:00Z","metrics":["signups"],
+ "anomalies":[{"id":"c1","metric":"signups","ts":"2026-12-14T03:10:00Z","value":3,"expected":14.2,"lower":8,"upper":20,"score":-3.9,"detector":"ewma","severity":"info"}],
+ "timeline":[]}

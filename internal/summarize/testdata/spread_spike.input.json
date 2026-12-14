@@ -1,0 +1,8 @@
+{"id":"inc-0012","state":"resolved","severity":"warning","fingerprint":"api_latency_p95|seasonal","start":"2026-12-14T09:00:00Z","end":"2026-12-14T09:14:00Z","metrics":["api_latency_p95"],
+ "anomalies":[{"id":"b1","metric":"api_latency_p95","ts":"2026-12-14T09:07:00Z","value":412,"expected":238.6,"lower":200,"upper":290,"score":4.46,"detector":"seasonal+ewma","severity":"warning"}],
+ "root_cause":{"metric":"api_latency_p95","ts":"2026-12-14T09:07:00Z","actual":412,"expected":238.6,"delta":173.4,
+  "dimensions":[{"dimension":"region","surprise":0.001,"segments":[
+    {"path":[{"name":"region","value":"us"}],"actual":420,"expected":240,"delta":180,"contribution":0.36,"surprise":0.0004},
+    {"path":[{"name":"region","value":"eu"}],"actual":405,"expected":236,"delta":169,"contribution":0.34,"surprise":0.0003}]}],
+  "top_path":[{"name":"region","value":"us"}],"correlations":[{"metric":"error_rate","r":0.74,"lag":-1,"r0":0.6,"text":""}],"summary":"","explanations":[]},
+ "timeline":[]}

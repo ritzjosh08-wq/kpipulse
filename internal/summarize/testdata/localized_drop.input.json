@@ -1,0 +1,16 @@
+{"id":"inc-0007","state":"open","severity":"critical","fingerprint":"checkout_conversion|ewma+cusum|region=eu","start":"2026-12-14T14:05:00Z","end":"2026-12-14T14:50:00Z","metrics":["checkout_conversion","orders"],
+ "anomalies":[
+  {"id":"a1","metric":"checkout_conversion","ts":"2026-12-14T14:05:00Z","value":0.0241,"expected":0.0322,"lower":0.03,"upper":0.034,"score":-5.2,"detector":"ewma+robust_z","severity":"warning"},
+  {"id":"a2","metric":"checkout_conversion","ts":"2026-12-14T14:20:00Z","value":0.0219,"expected":0.0321,"lower":0.03,"upper":0.034,"score":-8.71,"detector":"ewma+cusum+robust_z","severity":"critical"},
+  {"id":"a3","metric":"orders","ts":"2026-12-14T14:22:00Z","value":61,"expected":88.4,"lower":80,"upper":97,"score":-6.1,"detector":"cusum+seasonal","severity":"critical"}],
+ "root_cause":{"metric":"checkout_conversion","ts":"2026-12-14T14:20:00Z","actual":0.0219,"expected":0.0321,"delta":-0.0102,
+  "dimensions":[
+   {"dimension":"region","surprise":0.084,"segments":[
+     {"path":[{"name":"region","value":"eu"}],"actual":0.011,"expected":0.0318,"delta":-0.0208,"contribution":0.812,"surprise":0.061,
+      "children":[{"path":[{"name":"region","value":"eu"},{"name":"channel","value":"mobile"}],"actual":0.004,"expected":0.031,"delta":-0.027,"contribution":0.744,"surprise":0.058}]},
+     {"path":[{"name":"region","value":"us"}],"actual":0.0315,"expected":0.0323,"delta":-0.0008,"contribution":0.061,"surprise":0.004}]},
+   {"dimension":"device","surprise":0.003,"segments":[{"path":[{"name":"device","value":"ios"}],"actual":0.02,"expected":0.031,"delta":-0.011,"contribution":0.402,"surprise":0.002}]}],
+  "top_path":[{"name":"region","value":"eu"},{"name":"channel","value":"mobile"}],
+  "correlations":[{"metric":"payment_errors","r":-0.913,"lag":2,"r0":-0.5,"text":""},{"metric":"orders","r":0.88,"lag":0,"r0":0.88,"text":""}],
+  "summary":"","explanations":[]},
+ "timeline":[]}

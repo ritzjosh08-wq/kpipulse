@@ -1,0 +1,68 @@
+{
+  "facts": {
+    "incident_id": "inc-0012",
+    "metric": "api_latency_p95",
+    "window_start": "2026-12-14T09:00:00Z",
+    "window_end": "2026-12-14T09:14:00Z",
+    "duration_minutes": 15,
+    "status": "resolved",
+    "severity": "warning",
+    "direction": "spike",
+    "actual": 412,
+    "expected": 239,
+    "deviation_pct": 72.7,
+    "anomaly_count": 1,
+    "detectors": [
+      {
+        "name": "ewma",
+        "votes": 1,
+        "peak_score": 4.5
+      },
+      {
+        "name": "seasonal",
+        "votes": 1,
+        "peak_score": 4.5
+      }
+    ],
+    "top_segments": [
+      {
+        "segment": "region=us",
+        "actual": 420,
+        "expected": 240,
+        "contribution_pct": 36,
+        "surprise": 0
+      },
+      {
+        "segment": "region=eu",
+        "actual": 405,
+        "expected": 236,
+        "contribution_pct": 34,
+        "surprise": 0
+      }
+    ],
+    "drill_down": [
+      "region=us"
+    ],
+    "correlated": [
+      {
+        "metric": "error_rate",
+        "r": 0.74,
+        "lag_minutes": -1,
+        "relation": "lags"
+      }
+    ]
+  },
+  "summary": {
+    "headline": "api_latency_p95 spiked 72.7% (warning)",
+    "narrative": "From 09:00 to 09:14 UTC (15 min), api_latency_p95 was 412 against an expected 239 (+72.7%). ewma and seasonal flagged 1 anomalous bucket. region=us accounts for 36% of the change (420 vs 240 expected). error_rate followed (r = 0.74, 1 min apart).",
+    "likely_cause": "Unclear: the change is spread across segments, which points to a shared dependency or the data feed.",
+    "suggested_checks": [
+      "Check deploys and shared dependencies changed since 09:00 UTC.",
+      "Look at error_rate over the same window to see whether it is the cause or another symptom.",
+      "Check for bots, retries or duplicate events inflating api_latency_p95."
+    ],
+    "source": "template",
+    "generated_at": "2026-12-14T15:00:00Z",
+    "facts_hash": "2325547ceb9d69e0"
+  }
+}

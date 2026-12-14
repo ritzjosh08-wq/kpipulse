@@ -1,0 +1,35 @@
+{
+  "facts": {
+    "incident_id": "inc-0003",
+    "metric": "signups",
+    "window_start": "2026-12-14T03:10:00Z",
+    "window_end": "2026-12-14T03:10:00Z",
+    "duration_minutes": 1,
+    "status": "acknowledged",
+    "severity": "info",
+    "direction": "drop",
+    "actual": 3,
+    "expected": 14.2,
+    "deviation_pct": -78.9,
+    "anomaly_count": 1,
+    "detectors": [
+      {
+        "name": "ewma",
+        "votes": 1,
+        "peak_score": 3.9
+      }
+    ]
+  },
+  "summary": {
+    "headline": "signups dropped 78.9% (info)",
+    "narrative": "At 03:10 UTC, signups was 3 against an expected 14.2 (-78.9%). ewma flagged 1 anomalous bucket.",
+    "likely_cause": "Unclear: the change is spread across segments, which points to a shared dependency or the data feed.",
+    "suggested_checks": [
+      "Check deploys and shared dependencies changed since 03:10 UTC.",
+      "Confirm signups data is still arriving for every segment, to rule out a pipeline gap."
+    ],
+    "source": "template",
+    "generated_at": "2026-12-14T15:00:00Z",
+    "facts_hash": "248f4411da076c7b"
+  }
+}
