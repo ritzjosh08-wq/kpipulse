@@ -4,6 +4,7 @@
 //	kpigen -mode csv  -out demo.csv -backfill 48h -duration 2h -scenario payment-outage -incident-at 30m
 //	kpigen -mode live -target http://localhost:8080 -backfill 48h -speed 30 -scenario payment-outage -incident-at 10m
 //	kpigen -mode load -target http://localhost:8080 -rate 100000 -duration 30s
+//	kpigen -mode eval -seed 1 -seeds 24 -out testdata/eval/
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/ritzjosh08-wq/kpipulse/internal/eval"
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 )
 
@@ -48,14 +50,17 @@ type options struct {
 	incidentFor time.Duration
 	now         time.Time
 	load        LoadOptions
+	seeds       int
+	seedSet     bool
 }
 
 func parseFlags(args []string, stderr io.Writer) (options, error) {
 	var o options
 	fs := flag.NewFlagSet("kpigen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&o.mode, "mode", "live", "csv, ndjson, live or load")
-	fs.StringVar(&o.out, "out", "-", "output file for csv/ndjson (- for stdout)")
+	fs.StringVar(&o.mode, "mode", "live", "csv, ndjson, live, load or eval")
+	fs.StringVar(&o.out, "out", "-", "output file for csv/ndjson (- for stdout), or directory for eval")
+	fs.IntVar(&o.seeds, "seeds", 24, "eval: number of labelled datasets, seeds -seed … -seed+N-1 (odd seeds tune, even seeds test)")
 	fs.StringVar(&o.target, "target", envOr("KPIGEN_TARGET", "http://localhost:8080"), "kpipulse base URL (env KPIGEN_TARGET)")
 	fs.StringVar(&o.token, "token", os.Getenv("KPIPULSE_AUTH_TOKEN"), "bearer token (env KPIPULSE_AUTH_TOKEN)")
 	fs.Uint64Var(&o.seed, "seed", 42, "random seed; the same seed gives the same data")
@@ -77,6 +82,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
+	fs.Visit(func(f *flag.Flag) { o.seedSet = o.seedSet || f.Name == "seed" })
 	var ok bool
 	if o.scenario, ok = Scenarios[*sc]; !ok {
 		return o, fmt.Errorf("unknown scenario %q (want %s)", *sc, ScenarioNames())
@@ -91,6 +97,16 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	switch o.mode {
 	case "csv", "ndjson", "live":
+	case "eval":
+		if !o.seedSet {
+			o.seed = 1
+		}
+		if o.out == "-" {
+			o.out = "testdata/eval"
+		}
+		if o.seeds <= 0 || o.seed == 0 {
+			return o, errors.New("eval: -seed and -seeds must be positive")
+		}
 	case "load":
 		if o.duration == 0 {
 			o.duration = 30 * time.Second
@@ -99,7 +115,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 			return o, errors.New("load: -rate, -metrics, -segments, -workers and -batch must be positive")
 		}
 	default:
-		return o, fmt.Errorf("unknown -mode %q (want csv, ndjson, live or load)", o.mode)
+		return o, fmt.Errorf("unknown -mode %q (want csv, ndjson, live, load or eval)", o.mode)
 	}
 	if o.speed <= 0 {
 		return o, errors.New("-speed must be positive")
@@ -144,6 +160,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	case "live":
 		return live(ctx, o, stderr)
+	case "eval":
+		cmd := fmt.Sprintf("kpigen -mode=eval -seed=%d -seeds=%d -out=%s", o.seed, o.seeds, o.out)
+		m, err := eval.WriteDir(o.out, o.seed, o.seeds, cmd)
+		if err != nil {
+			return err
+		}
+		rows := 0
+		for _, s := range m.Seeds {
+			rows += s.Rows
+		}
+		fmt.Fprintf(stderr, "wrote %d labelled datasets (%d rows) and MANIFEST.json to %s; events: %v\n", len(m.Seeds), rows, o.out, m.Counts["events_by_type"])
+		return nil
 	case "load":
 		fmt.Fprintf(stderr, "load test: %d points/s for %s, %d metrics x %d segments, %d workers, batches of %d → %s\n",
 			o.load.Rate, o.duration, o.load.Metrics, o.load.Segments, o.load.Workers, o.load.Batch, o.target)

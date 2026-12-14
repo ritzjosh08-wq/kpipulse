@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ritzjosh08-wq/kpipulse/internal/eval"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -278,6 +281,8 @@ func TestParseFlags(t *testing.T) {
 		{[]string{"-mode", "load", "-workers", "0"}, "must be positive"},
 		{[]string{"-speed", "0"}, "-speed"},
 		{[]string{"-now", "yesterday"}, "-now"},
+		{[]string{"-mode", "eval"}, ""},
+		{[]string{"-mode", "eval", "-seeds", "0"}, "must be positive"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -289,5 +294,23 @@ func TestParseFlags(t *testing.T) {
 				t.Fatalf("load default duration %v", o.duration)
 			}
 		})
+	}
+}
+
+func TestEvalMode(t *testing.T) {
+	dir := t.TempDir()
+	var stderr strings.Builder
+	if err := run(context.Background(), []string{"-mode=eval", "-seed=2", "-seeds=2", "-out=" + dir}, io.Discard, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	m, err := eval.ReadManifest(dir)
+	if err != nil || len(m.Seeds) != 2 || m.Seeds[0].Seed != 2 || m.Seeds[0].Split != "test" || m.Seeds[1].Split != "tune" {
+		t.Fatalf("manifest %+v (%v)", m.Seeds, err)
+	}
+	if !strings.Contains(m.Command, "-seed=2 -seeds=2") || !strings.Contains(stderr.String(), "wrote 2 labelled datasets") {
+		t.Fatalf("command %q, log %q", m.Command, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "seed-0003.csv")); err != nil {
+		t.Fatal(err)
 	}
 }

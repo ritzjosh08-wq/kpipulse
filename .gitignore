@@ -10,3 +10,6 @@ report.html
 .env
 .env.*
 !.env.example
+# generated evaluation data (MANIFEST.json is committed; kpieval regenerates the CSVs)
+testdata/eval/*.csv
+testdata/nab/

@@ -1,0 +1,1309 @@
+{
+  "generator_version": "eval-gen/2",
+  "command": "kpigen -mode=eval -seed=1 -seeds=24 -out=testdata/eval",
+  "step": "1m0s",
+  "metrics": [
+    "revenue",
+    "orders"
+  ],
+  "seeds": [
+    {
+      "seed": 1,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0001.csv",
+      "rows": 69120,
+      "sha256": "6723bb26fe31db451408a054e12cff3b1102ff920196ad46ba1ee648bdbc7a46",
+      "start": "2026-01-13T00:00:00Z",
+      "scored_from": "2026-01-14T00:00:00Z",
+      "end": "2026-01-15T00:00:00Z",
+      "events": [
+        {
+          "id": "s01-clean",
+          "type": "seasonal",
+          "start": "2026-01-14T00:00:00Z",
+          "end": "2026-01-15T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        }
+      ]
+    },
+    {
+      "seed": 2,
+      "split": "test",
+      "day_kind": "weekend",
+      "file": "seed-0002.csv",
+      "rows": 69120,
+      "sha256": "cef15140fbed46efbdfbd04294694001e7ce8d49f83f38a4c639ca29f72cb3e0",
+      "start": "2026-01-23T00:00:00Z",
+      "scored_from": "2026-01-24T00:00:00Z",
+      "end": "2026-01-25T00:00:00Z",
+      "events": [
+        {
+          "id": "s02-weekend",
+          "type": "weekend",
+          "start": "2026-01-24T00:00:00Z",
+          "end": "2026-01-25T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s02-a1",
+          "type": "drift",
+          "start": "2026-01-24T00:41:00Z",
+          "end": "2026-01-24T01:48:00Z",
+          "root_segment": "region=EU",
+          "is_anomaly": true,
+          "share": 0.37999999999999995,
+          "effect_pct": -22.6
+        },
+        {
+          "id": "s02-a2",
+          "type": "variance_burst",
+          "start": "2026-01-24T07:38:00Z",
+          "end": "2026-01-24T08:14:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 371.6
+        },
+        {
+          "id": "s02-a3",
+          "type": "spike",
+          "start": "2026-01-24T12:38:00Z",
+          "end": "2026-01-24T12:43:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": 35.4
+        },
+        {
+          "id": "s02-a4",
+          "type": "dip",
+          "start": "2026-01-24T18:49:00Z",
+          "end": "2026-01-24T19:08:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -35.5
+        }
+      ]
+    },
+    {
+      "seed": 3,
+      "split": "tune",
+      "day_kind": "weekend",
+      "file": "seed-0003.csv",
+      "rows": 69120,
+      "sha256": "c63f2d41b36f5f81f967acd9b37aadef044b468c0df77175c1b15b81e13aa570",
+      "start": "2026-01-30T00:00:00Z",
+      "scored_from": "2026-01-31T00:00:00Z",
+      "end": "2026-02-01T00:00:00Z",
+      "events": [
+        {
+          "id": "s03-weekend",
+          "type": "weekend",
+          "start": "2026-01-31T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s03-a1",
+          "type": "level_shift",
+          "start": "2026-01-31T01:09:00Z",
+          "end": "2026-01-31T02:59:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 25.7
+        },
+        {
+          "id": "s03-a2",
+          "type": "drift",
+          "start": "2026-01-31T06:42:00Z",
+          "end": "2026-01-31T08:37:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -24.9
+        },
+        {
+          "id": "s03-a3",
+          "type": "variance_burst",
+          "start": "2026-01-31T14:08:00Z",
+          "end": "2026-01-31T14:59:00Z",
+          "root_segment": "region=US/channel=web",
+          "is_anomaly": true,
+          "share": 0.2184,
+          "effect_pct": 396.1
+        },
+        {
+          "id": "s03-a4",
+          "type": "spike",
+          "start": "2026-01-31T19:44:00Z",
+          "end": "2026-01-31T19:48:00Z",
+          "root_segment": "region=APAC/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.096,
+          "effect_pct": 55.1
+        }
+      ]
+    },
+    {
+      "seed": 4,
+      "split": "test",
+      "day_kind": "holiday",
+      "file": "seed-0004.csv",
+      "rows": 69120,
+      "sha256": "a7eb26d0c834b0a32c86cffe65c7e6c2cd7acf69923e9fddc937b1358eb07513",
+      "start": "2026-02-03T00:00:00Z",
+      "scored_from": "2026-02-04T00:00:00Z",
+      "end": "2026-02-05T00:00:00Z",
+      "events": [
+        {
+          "id": "s04-holiday",
+          "type": "holiday",
+          "start": "2026-02-04T00:00:00Z",
+          "end": "2026-02-05T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s04-a1",
+          "type": "dip",
+          "start": "2026-02-04T00:59:00Z",
+          "end": "2026-02-04T01:08:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -13.6
+        },
+        {
+          "id": "s04-a2",
+          "type": "level_shift",
+          "start": "2026-02-04T07:19:00Z",
+          "end": "2026-02-04T08:43:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -28.5
+        },
+        {
+          "id": "s04-a3",
+          "type": "drift",
+          "start": "2026-02-04T13:29:00Z",
+          "end": "2026-02-04T15:27:00Z",
+          "root_segment": "region=APAC/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.096,
+          "effect_pct": 31.4
+        },
+        {
+          "id": "s04-a4",
+          "type": "variance_burst",
+          "start": "2026-02-04T20:13:00Z",
+          "end": "2026-02-04T21:27:00Z",
+          "root_segment": "region=APAC/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.096,
+          "effect_pct": 550.8
+        }
+      ]
+    },
+    {
+      "seed": 5,
+      "split": "tune",
+      "day_kind": "holiday",
+      "file": "seed-0005.csv",
+      "rows": 69120,
+      "sha256": "8ff1fab901f5efacbf0b6180b9af1af992312f4ca9571f758fd67d89da195543",
+      "start": "2026-02-10T00:00:00Z",
+      "scored_from": "2026-02-11T00:00:00Z",
+      "end": "2026-02-12T00:00:00Z",
+      "events": [
+        {
+          "id": "s05-holiday",
+          "type": "holiday",
+          "start": "2026-02-11T00:00:00Z",
+          "end": "2026-02-12T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s05-a1",
+          "type": "spike",
+          "start": "2026-02-11T01:38:00Z",
+          "end": "2026-02-11T01:40:00Z",
+          "root_segment": "region=APAC/channel=mobile/device=ios",
+          "is_anomaly": true,
+          "share": 0.057999999999999996,
+          "effect_pct": 57.4
+        },
+        {
+          "id": "s05-a2",
+          "type": "dip",
+          "start": "2026-02-11T08:23:00Z",
+          "end": "2026-02-11T08:49:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -25
+        },
+        {
+          "id": "s05-a3",
+          "type": "level_shift",
+          "start": "2026-02-11T13:38:00Z",
+          "end": "2026-02-11T16:22:00Z",
+          "root_segment": "region=US/channel=web",
+          "is_anomaly": true,
+          "share": 0.2184,
+          "effect_pct": -13.2
+        },
+        {
+          "id": "s05-a4",
+          "type": "drift",
+          "start": "2026-02-11T18:34:00Z",
+          "end": "2026-02-11T20:08:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 22.6
+        }
+      ]
+    },
+    {
+      "seed": 6,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0006.csv",
+      "rows": 68784,
+      "sha256": "6499d9526337a33c8ce320fbe7252159035e7c8d4e09d39163582145b5bfba6d",
+      "start": "2026-02-17T00:00:00Z",
+      "scored_from": "2026-02-18T00:00:00Z",
+      "end": "2026-02-19T00:00:00Z",
+      "events": [
+        {
+          "id": "s06-a1",
+          "type": "variance_burst",
+          "start": "2026-02-18T01:37:00Z",
+          "end": "2026-02-18T02:32:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 556.5
+        },
+        {
+          "id": "s06-g1",
+          "type": "missing_gap",
+          "start": "2026-02-18T04:25:00Z",
+          "end": "2026-02-18T04:33:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s06-a2",
+          "type": "spike",
+          "start": "2026-02-18T06:43:00Z",
+          "end": "2026-02-18T06:45:00Z",
+          "root_segment": "region=EU/channel=web/device=desktop",
+          "is_anomaly": true,
+          "share": 0.1748,
+          "effect_pct": 46.9
+        },
+        {
+          "id": "s06-a3",
+          "type": "dip",
+          "start": "2026-02-18T12:45:00Z",
+          "end": "2026-02-18T13:05:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -29.7
+        },
+        {
+          "id": "s06-g2",
+          "type": "missing_gap",
+          "start": "2026-02-18T16:47:00Z",
+          "end": "2026-02-18T16:53:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s06-a4",
+          "type": "level_shift",
+          "start": "2026-02-18T18:41:00Z",
+          "end": "2026-02-18T21:31:00Z",
+          "root_segment": "region=APAC/channel=mobile/device=android",
+          "is_anomaly": true,
+          "share": 0.038000000000000006,
+          "effect_pct": 21
+        }
+      ]
+    },
+    {
+      "seed": 7,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0007.csv",
+      "rows": 68424,
+      "sha256": "429be8c3945db6d721f56247174f86d86b68116f28adaaea76769f4a88c8da4f",
+      "start": "2026-02-24T00:00:00Z",
+      "scored_from": "2026-02-25T00:00:00Z",
+      "end": "2026-02-26T00:00:00Z",
+      "events": [
+        {
+          "id": "s07-a1",
+          "type": "drift",
+          "start": "2026-02-25T02:02:00Z",
+          "end": "2026-02-25T03:15:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -27.8
+        },
+        {
+          "id": "s07-g1",
+          "type": "missing_gap",
+          "start": "2026-02-25T04:48:00Z",
+          "end": "2026-02-25T05:02:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s07-a2",
+          "type": "variance_burst",
+          "start": "2026-02-25T07:10:00Z",
+          "end": "2026-02-25T08:22:00Z",
+          "root_segment": "region=EU/channel=mobile/device=android",
+          "is_anomaly": true,
+          "share": 0.0722,
+          "effect_pct": 406.3
+        },
+        {
+          "id": "s07-a3",
+          "type": "spike",
+          "start": "2026-02-25T13:06:00Z",
+          "end": "2026-02-25T13:10:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 26.8
+        },
+        {
+          "id": "s07-g2",
+          "type": "missing_gap",
+          "start": "2026-02-25T16:24:00Z",
+          "end": "2026-02-25T16:39:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s07-a4",
+          "type": "dip",
+          "start": "2026-02-25T20:36:00Z",
+          "end": "2026-02-25T20:54:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -31.3
+        }
+      ]
+    },
+    {
+      "seed": 8,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0008.csv",
+      "rows": 69120,
+      "sha256": "163ebbe2687e4b48986bedc42139dc2b75aeae0049044184d14d25aa18229063",
+      "start": "2026-03-03T00:00:00Z",
+      "scored_from": "2026-03-04T00:00:00Z",
+      "end": "2026-03-05T00:00:00Z",
+      "events": [
+        {
+          "id": "s08-a1",
+          "type": "level_shift",
+          "start": "2026-03-04T00:55:00Z",
+          "end": "2026-03-04T03:09:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -24.1
+        },
+        {
+          "id": "s08-a2",
+          "type": "drift",
+          "start": "2026-03-04T08:09:00Z",
+          "end": "2026-03-04T10:18:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 35.3
+        },
+        {
+          "id": "s08-a3",
+          "type": "variance_burst",
+          "start": "2026-03-04T13:06:00Z",
+          "end": "2026-03-04T14:28:00Z",
+          "root_segment": "region=APAC",
+          "is_anomaly": true,
+          "share": 0.2,
+          "effect_pct": 340.2
+        },
+        {
+          "id": "s08-a4",
+          "type": "spike",
+          "start": "2026-03-04T18:33:00Z",
+          "end": "2026-03-04T18:37:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 38.5
+        }
+      ]
+    },
+    {
+      "seed": 9,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0009.csv",
+      "rows": 69120,
+      "sha256": "2171e63ff20c66ac3ea12a7bf06ac0aa0430bcbaaf4f2fb6c05218e99bc5a5a1",
+      "start": "2026-03-10T00:00:00Z",
+      "scored_from": "2026-03-11T00:00:00Z",
+      "end": "2026-03-12T00:00:00Z",
+      "events": [
+        {
+          "id": "s09-a1",
+          "type": "dip",
+          "start": "2026-03-11T02:31:00Z",
+          "end": "2026-03-11T02:53:00Z",
+          "root_segment": "region=EU",
+          "is_anomaly": true,
+          "share": 0.37999999999999995,
+          "effect_pct": -17.9
+        },
+        {
+          "id": "s09-a2",
+          "type": "level_shift",
+          "start": "2026-03-11T08:51:00Z",
+          "end": "2026-03-11T11:42:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -25.5
+        },
+        {
+          "id": "s09-a3",
+          "type": "drift",
+          "start": "2026-03-11T12:49:00Z",
+          "end": "2026-03-11T15:03:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -22.3
+        },
+        {
+          "id": "s09-a4",
+          "type": "variance_burst",
+          "start": "2026-03-11T18:30:00Z",
+          "end": "2026-03-11T19:56:00Z",
+          "root_segment": "region=EU/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.1824,
+          "effect_pct": 501.9
+        }
+      ]
+    },
+    {
+      "seed": 10,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0010.csv",
+      "rows": 69120,
+      "sha256": "c90f013e84a1cfbf39d640c9e4207ca119ad1fc565a3964a23505f168d7cc68c",
+      "start": "2026-03-17T00:00:00Z",
+      "scored_from": "2026-03-18T00:00:00Z",
+      "end": "2026-03-19T00:00:00Z",
+      "events": [
+        {
+          "id": "s10-a1",
+          "type": "spike",
+          "start": "2026-03-18T02:08:00Z",
+          "end": "2026-03-18T02:10:00Z",
+          "root_segment": "region=APAC",
+          "is_anomaly": true,
+          "share": 0.2,
+          "effect_pct": 41.7
+        },
+        {
+          "id": "s10-a2",
+          "type": "dip",
+          "start": "2026-03-18T07:51:00Z",
+          "end": "2026-03-18T08:07:00Z",
+          "root_segment": "region=US/channel=web",
+          "is_anomaly": true,
+          "share": 0.2184,
+          "effect_pct": -17.7
+        },
+        {
+          "id": "s10-a3",
+          "type": "level_shift",
+          "start": "2026-03-18T12:54:00Z",
+          "end": "2026-03-18T15:47:00Z",
+          "root_segment": "region=APAC/channel=mobile/device=android",
+          "is_anomaly": true,
+          "share": 0.038000000000000006,
+          "effect_pct": 11.6
+        },
+        {
+          "id": "s10-a4",
+          "type": "drift",
+          "start": "2026-03-18T19:09:00Z",
+          "end": "2026-03-18T20:36:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -30.9
+        }
+      ]
+    },
+    {
+      "seed": 11,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0011.csv",
+      "rows": 69120,
+      "sha256": "9aacc7b88311876958e04054cfcf635f470f27801053d10f65a6cb93812b9e86",
+      "start": "2026-03-24T00:00:00Z",
+      "scored_from": "2026-03-25T00:00:00Z",
+      "end": "2026-03-26T00:00:00Z",
+      "events": [
+        {
+          "id": "s11-a1",
+          "type": "variance_burst",
+          "start": "2026-03-25T02:52:00Z",
+          "end": "2026-03-25T04:03:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 342.7
+        },
+        {
+          "id": "s11-a2",
+          "type": "spike",
+          "start": "2026-03-25T07:41:00Z",
+          "end": "2026-03-25T07:42:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 23.8
+        },
+        {
+          "id": "s11-a3",
+          "type": "dip",
+          "start": "2026-03-25T14:36:00Z",
+          "end": "2026-03-25T15:02:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -41.5
+        },
+        {
+          "id": "s11-a4",
+          "type": "level_shift",
+          "start": "2026-03-25T18:43:00Z",
+          "end": "2026-03-25T20:51:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -29.6
+        }
+      ]
+    },
+    {
+      "seed": 12,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0012.csv",
+      "rows": 69120,
+      "sha256": "6c388c0142c976b4ccb550a64f6d7c29e22e61b0ea4bb6ffb9fe76c548930f97",
+      "start": "2026-03-31T00:00:00Z",
+      "scored_from": "2026-04-01T00:00:00Z",
+      "end": "2026-04-02T00:00:00Z",
+      "events": [
+        {
+          "id": "s12-clean",
+          "type": "seasonal",
+          "start": "2026-04-01T00:00:00Z",
+          "end": "2026-04-02T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        }
+      ]
+    },
+    {
+      "seed": 13,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0013.csv",
+      "rows": 69120,
+      "sha256": "8e8893e01a2c7e5ebfb3440545919d79c7e93b4c2746bb0639b37e24d35dde0f",
+      "start": "2026-04-07T00:00:00Z",
+      "scored_from": "2026-04-08T00:00:00Z",
+      "end": "2026-04-09T00:00:00Z",
+      "events": [
+        {
+          "id": "s13-clean",
+          "type": "seasonal",
+          "start": "2026-04-08T00:00:00Z",
+          "end": "2026-04-09T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        }
+      ]
+    },
+    {
+      "seed": 14,
+      "split": "test",
+      "day_kind": "weekend",
+      "file": "seed-0014.csv",
+      "rows": 69120,
+      "sha256": "0863ab068930f1eb4d112afcae6b411f5ae5d792ae5e1bb4c100e779a19e15c6",
+      "start": "2026-04-17T00:00:00Z",
+      "scored_from": "2026-04-18T00:00:00Z",
+      "end": "2026-04-19T00:00:00Z",
+      "events": [
+        {
+          "id": "s14-weekend",
+          "type": "weekend",
+          "start": "2026-04-18T00:00:00Z",
+          "end": "2026-04-19T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s14-a1",
+          "type": "dip",
+          "start": "2026-04-18T01:02:00Z",
+          "end": "2026-04-18T01:16:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -45
+        },
+        {
+          "id": "s14-a2",
+          "type": "level_shift",
+          "start": "2026-04-18T07:59:00Z",
+          "end": "2026-04-18T10:32:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -23.6
+        },
+        {
+          "id": "s14-a3",
+          "type": "drift",
+          "start": "2026-04-18T13:02:00Z",
+          "end": "2026-04-18T15:47:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": 30.9
+        },
+        {
+          "id": "s14-a4",
+          "type": "variance_burst",
+          "start": "2026-04-18T20:18:00Z",
+          "end": "2026-04-18T21:25:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 353.8
+        }
+      ]
+    },
+    {
+      "seed": 15,
+      "split": "tune",
+      "day_kind": "weekend",
+      "file": "seed-0015.csv",
+      "rows": 69120,
+      "sha256": "8294edf7cb792fd09a643e26f80e5760d6dbd91c3c0af7e63ba5a539ac7d61ca",
+      "start": "2026-04-24T00:00:00Z",
+      "scored_from": "2026-04-25T00:00:00Z",
+      "end": "2026-04-26T00:00:00Z",
+      "events": [
+        {
+          "id": "s15-weekend",
+          "type": "weekend",
+          "start": "2026-04-25T00:00:00Z",
+          "end": "2026-04-26T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s15-a1",
+          "type": "spike",
+          "start": "2026-04-25T00:52:00Z",
+          "end": "2026-04-25T00:56:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 37.1
+        },
+        {
+          "id": "s15-a2",
+          "type": "dip",
+          "start": "2026-04-25T07:50:00Z",
+          "end": "2026-04-25T08:09:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -23.8
+        },
+        {
+          "id": "s15-a3",
+          "type": "level_shift",
+          "start": "2026-04-25T14:54:00Z",
+          "end": "2026-04-25T16:39:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": -21.1
+        },
+        {
+          "id": "s15-a4",
+          "type": "drift",
+          "start": "2026-04-25T20:29:00Z",
+          "end": "2026-04-25T23:06:00Z",
+          "root_segment": "region=US",
+          "is_anomaly": true,
+          "share": 0.42,
+          "effect_pct": 21.8
+        }
+      ]
+    },
+    {
+      "seed": 16,
+      "split": "test",
+      "day_kind": "holiday",
+      "file": "seed-0016.csv",
+      "rows": 69120,
+      "sha256": "80c20d1ed1fd9463718dbac6ee1df10e0130ca7ecb921bde4cc2e10828913c47",
+      "start": "2026-04-28T00:00:00Z",
+      "scored_from": "2026-04-29T00:00:00Z",
+      "end": "2026-04-30T00:00:00Z",
+      "events": [
+        {
+          "id": "s16-holiday",
+          "type": "holiday",
+          "start": "2026-04-29T00:00:00Z",
+          "end": "2026-04-30T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s16-a1",
+          "type": "variance_burst",
+          "start": "2026-04-29T01:56:00Z",
+          "end": "2026-04-29T02:52:00Z",
+          "root_segment": "region=APAC/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.096,
+          "effect_pct": 406.5
+        },
+        {
+          "id": "s16-a2",
+          "type": "spike",
+          "start": "2026-04-29T07:21:00Z",
+          "end": "2026-04-29T07:22:00Z",
+          "root_segment": "region=US/channel=web/device=tablet",
+          "is_anomaly": true,
+          "share": 0.025199999999999997,
+          "effect_pct": 49
+        },
+        {
+          "id": "s16-a3",
+          "type": "dip",
+          "start": "2026-04-29T14:54:00Z",
+          "end": "2026-04-29T15:09:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -43.7
+        },
+        {
+          "id": "s16-a4",
+          "type": "level_shift",
+          "start": "2026-04-29T20:53:00Z",
+          "end": "2026-04-29T23:14:00Z",
+          "root_segment": "region=APAC/channel=mobile/device=android",
+          "is_anomaly": true,
+          "share": 0.038000000000000006,
+          "effect_pct": 23.9
+        }
+      ]
+    },
+    {
+      "seed": 17,
+      "split": "tune",
+      "day_kind": "holiday",
+      "file": "seed-0017.csv",
+      "rows": 69120,
+      "sha256": "df8c02bd19f97d72381889e084f6e34eca6b36f5cffb5c48e6d870bb67dfe82b",
+      "start": "2026-05-05T00:00:00Z",
+      "scored_from": "2026-05-06T00:00:00Z",
+      "end": "2026-05-07T00:00:00Z",
+      "events": [
+        {
+          "id": "s17-holiday",
+          "type": "holiday",
+          "start": "2026-05-06T00:00:00Z",
+          "end": "2026-05-07T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s17-a1",
+          "type": "drift",
+          "start": "2026-05-06T01:01:00Z",
+          "end": "2026-05-06T02:23:00Z",
+          "root_segment": "region=APAC",
+          "is_anomaly": true,
+          "share": 0.2,
+          "effect_pct": 19.7
+        },
+        {
+          "id": "s17-a2",
+          "type": "variance_burst",
+          "start": "2026-05-06T07:50:00Z",
+          "end": "2026-05-06T08:26:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 441.5
+        },
+        {
+          "id": "s17-a3",
+          "type": "spike",
+          "start": "2026-05-06T12:58:00Z",
+          "end": "2026-05-06T13:01:00Z",
+          "root_segment": "region=APAC",
+          "is_anomaly": true,
+          "share": 0.2,
+          "effect_pct": 31.5
+        },
+        {
+          "id": "s17-a4",
+          "type": "dip",
+          "start": "2026-05-06T18:47:00Z",
+          "end": "2026-05-06T19:14:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -31.1
+        }
+      ]
+    },
+    {
+      "seed": 18,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0018.csv",
+      "rows": 68544,
+      "sha256": "b01d19d6d4bbf6de700569b468e15056cd9da0dc823050b925b19338c3a92cd5",
+      "start": "2026-05-12T00:00:00Z",
+      "scored_from": "2026-05-13T00:00:00Z",
+      "end": "2026-05-14T00:00:00Z",
+      "events": [
+        {
+          "id": "s18-a1",
+          "type": "level_shift",
+          "start": "2026-05-13T00:49:00Z",
+          "end": "2026-05-13T03:18:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -22.8
+        },
+        {
+          "id": "s18-g1",
+          "type": "missing_gap",
+          "start": "2026-05-13T04:53:00Z",
+          "end": "2026-05-13T05:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s18-a2",
+          "type": "drift",
+          "start": "2026-05-13T06:57:00Z",
+          "end": "2026-05-13T08:58:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -35
+        },
+        {
+          "id": "s18-a3",
+          "type": "variance_burst",
+          "start": "2026-05-13T13:47:00Z",
+          "end": "2026-05-13T14:23:00Z",
+          "root_segment": "region=APAC/channel=web/device=tablet",
+          "is_anomaly": true,
+          "share": 0.012,
+          "effect_pct": 576.8
+        },
+        {
+          "id": "s18-g2",
+          "type": "missing_gap",
+          "start": "2026-05-13T16:34:00Z",
+          "end": "2026-05-13T16:51:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s18-a4",
+          "type": "spike",
+          "start": "2026-05-13T20:58:00Z",
+          "end": "2026-05-13T21:00:00Z",
+          "root_segment": "region=APAC/channel=web/device=desktop",
+          "is_anomaly": true,
+          "share": 0.09200000000000001,
+          "effect_pct": 25.9
+        }
+      ]
+    },
+    {
+      "seed": 19,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0019.csv",
+      "rows": 68736,
+      "sha256": "29634fc42f98365bbc6d85b9a3337fdccb0cb1870387c3ccc4d60f0b8ee2edec",
+      "start": "2026-05-19T00:00:00Z",
+      "scored_from": "2026-05-20T00:00:00Z",
+      "end": "2026-05-21T00:00:00Z",
+      "events": [
+        {
+          "id": "s19-a1",
+          "type": "dip",
+          "start": "2026-05-20T02:01:00Z",
+          "end": "2026-05-20T02:15:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -35.6
+        },
+        {
+          "id": "s19-g1",
+          "type": "missing_gap",
+          "start": "2026-05-20T04:59:00Z",
+          "end": "2026-05-20T05:08:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s19-a2",
+          "type": "level_shift",
+          "start": "2026-05-20T08:44:00Z",
+          "end": "2026-05-20T10:03:00Z",
+          "root_segment": "region=EU",
+          "is_anomaly": true,
+          "share": 0.37999999999999995,
+          "effect_pct": -12.8
+        },
+        {
+          "id": "s19-a3",
+          "type": "drift",
+          "start": "2026-05-20T14:49:00Z",
+          "end": "2026-05-20T17:17:00Z",
+          "root_segment": "region=EU/channel=mobile/device=ios",
+          "is_anomaly": true,
+          "share": 0.11019999999999999,
+          "effect_pct": 30.3
+        },
+        {
+          "id": "s19-g2",
+          "type": "missing_gap",
+          "start": "2026-05-20T16:59:00Z",
+          "end": "2026-05-20T17:06:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        },
+        {
+          "id": "s19-a4",
+          "type": "variance_burst",
+          "start": "2026-05-20T19:30:00Z",
+          "end": "2026-05-20T20:37:00Z",
+          "root_segment": "region=APAC/channel=web/device=desktop",
+          "is_anomaly": true,
+          "share": 0.09200000000000001,
+          "effect_pct": 317.6
+        }
+      ]
+    },
+    {
+      "seed": 20,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0020.csv",
+      "rows": 69120,
+      "sha256": "ff7a3ee0569c9fd315626c0a99349447b3f03ce3dd2a65d03f066fed22b79c49",
+      "start": "2026-05-26T00:00:00Z",
+      "scored_from": "2026-05-27T00:00:00Z",
+      "end": "2026-05-28T00:00:00Z",
+      "events": [
+        {
+          "id": "s20-a1",
+          "type": "spike",
+          "start": "2026-05-27T02:01:00Z",
+          "end": "2026-05-27T02:06:00Z",
+          "root_segment": "region=US/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.2016,
+          "effect_pct": 36.4
+        },
+        {
+          "id": "s20-a2",
+          "type": "dip",
+          "start": "2026-05-27T07:51:00Z",
+          "end": "2026-05-27T07:57:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -25.8
+        },
+        {
+          "id": "s20-a3",
+          "type": "level_shift",
+          "start": "2026-05-27T13:18:00Z",
+          "end": "2026-05-27T15:43:00Z",
+          "root_segment": "region=US/channel=mobile/device=ios",
+          "is_anomaly": true,
+          "share": 0.12179999999999999,
+          "effect_pct": 28.1
+        },
+        {
+          "id": "s20-a4",
+          "type": "drift",
+          "start": "2026-05-27T19:55:00Z",
+          "end": "2026-05-27T22:27:00Z",
+          "root_segment": "region=EU/channel=mobile/device=android",
+          "is_anomaly": true,
+          "share": 0.0722,
+          "effect_pct": 33.5
+        }
+      ]
+    },
+    {
+      "seed": 21,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0021.csv",
+      "rows": 69120,
+      "sha256": "681222e518811d42003c47bfab61b6b78d7912fb3e7bee9d7e506d18a3f26425",
+      "start": "2026-06-02T00:00:00Z",
+      "scored_from": "2026-06-03T00:00:00Z",
+      "end": "2026-06-04T00:00:00Z",
+      "events": [
+        {
+          "id": "s21-a1",
+          "type": "variance_burst",
+          "start": "2026-06-03T01:58:00Z",
+          "end": "2026-06-03T03:27:00Z",
+          "root_segment": "region=EU/channel=web/device=tablet",
+          "is_anomaly": true,
+          "share": 0.0228,
+          "effect_pct": 342.1
+        },
+        {
+          "id": "s21-a2",
+          "type": "spike",
+          "start": "2026-06-03T07:32:00Z",
+          "end": "2026-06-03T07:35:00Z",
+          "root_segment": "region=EU/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.1824,
+          "effect_pct": 16.2
+        },
+        {
+          "id": "s21-a3",
+          "type": "dip",
+          "start": "2026-06-03T13:39:00Z",
+          "end": "2026-06-03T14:03:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -37
+        },
+        {
+          "id": "s21-a4",
+          "type": "level_shift",
+          "start": "2026-06-03T19:30:00Z",
+          "end": "2026-06-03T21:31:00Z",
+          "root_segment": "region=US/channel=mobile",
+          "is_anomaly": true,
+          "share": 0.2016,
+          "effect_pct": -10.4
+        }
+      ]
+    },
+    {
+      "seed": 22,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0022.csv",
+      "rows": 69120,
+      "sha256": "64ca1d24a5bf2d3fd498758df5d3ff5c4e1ebddf6342ab29fe21e2f4ab8ffa56",
+      "start": "2026-06-09T00:00:00Z",
+      "scored_from": "2026-06-10T00:00:00Z",
+      "end": "2026-06-11T00:00:00Z",
+      "events": [
+        {
+          "id": "s22-a1",
+          "type": "drift",
+          "start": "2026-06-10T00:50:00Z",
+          "end": "2026-06-10T01:53:00Z",
+          "root_segment": "region=EU",
+          "is_anomaly": true,
+          "share": 0.37999999999999995,
+          "effect_pct": 28.9
+        },
+        {
+          "id": "s22-a2",
+          "type": "variance_burst",
+          "start": "2026-06-10T06:53:00Z",
+          "end": "2026-06-10T08:13:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 472.6
+        },
+        {
+          "id": "s22-a3",
+          "type": "spike",
+          "start": "2026-06-10T13:32:00Z",
+          "end": "2026-06-10T13:36:00Z",
+          "root_segment": "region=US/channel=web/device=tablet",
+          "is_anomaly": true,
+          "share": 0.025199999999999997,
+          "effect_pct": 29.2
+        },
+        {
+          "id": "s22-a4",
+          "type": "dip",
+          "start": "2026-06-10T20:41:00Z",
+          "end": "2026-06-10T20:49:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -42.2
+        }
+      ]
+    },
+    {
+      "seed": 23,
+      "split": "tune",
+      "day_kind": "seasonal",
+      "file": "seed-0023.csv",
+      "rows": 69120,
+      "sha256": "ea48236dc809999fda7c2a2ab3ac9a60602cd5fb3e767ab13693b19212feb7c6",
+      "start": "2026-06-16T00:00:00Z",
+      "scored_from": "2026-06-17T00:00:00Z",
+      "end": "2026-06-18T00:00:00Z",
+      "events": [
+        {
+          "id": "s23-a1",
+          "type": "level_shift",
+          "start": "2026-06-17T02:25:00Z",
+          "end": "2026-06-17T04:23:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 19.9
+        },
+        {
+          "id": "s23-a2",
+          "type": "drift",
+          "start": "2026-06-17T06:41:00Z",
+          "end": "2026-06-17T07:59:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": -20.4
+        },
+        {
+          "id": "s23-a3",
+          "type": "variance_burst",
+          "start": "2026-06-17T13:51:00Z",
+          "end": "2026-06-17T14:47:00Z",
+          "root_segment": "region=EU",
+          "is_anomaly": true,
+          "share": 0.37999999999999995,
+          "effect_pct": 505.2
+        },
+        {
+          "id": "s23-a4",
+          "type": "spike",
+          "start": "2026-06-17T18:51:00Z",
+          "end": "2026-06-17T18:54:00Z",
+          "root_segment": "",
+          "is_anomaly": true,
+          "share": 1,
+          "effect_pct": 42.7
+        }
+      ]
+    },
+    {
+      "seed": 24,
+      "split": "test",
+      "day_kind": "seasonal",
+      "file": "seed-0024.csv",
+      "rows": 69120,
+      "sha256": "790839a5bdb29dd53e0ca6e54d2c79e8168927fced0d10a246122ec0b78dec38",
+      "start": "2026-06-23T00:00:00Z",
+      "scored_from": "2026-06-24T00:00:00Z",
+      "end": "2026-06-25T00:00:00Z",
+      "events": [
+        {
+          "id": "s24-clean",
+          "type": "seasonal",
+          "start": "2026-06-24T00:00:00Z",
+          "end": "2026-06-25T00:00:00Z",
+          "root_segment": "",
+          "is_anomaly": false
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "anomalies_by_split": {
+      "test": 40,
+      "tune": 40
+    },
+    "events_by_type": {
+      "dip": 16,
+      "drift": 16,
+      "holiday": 4,
+      "level_shift": 16,
+      "localized": 45,
+      "missing_gap": 8,
+      "seasonal": 4,
+      "spike": 16,
+      "variance_burst": 16,
+      "weekend": 4
+    },
+    "seeds": 24
+  },
+  "notes": [
+    "Each file covers two days at one-minute resolution. The first day only warms the detectors up and is not scored.",
+    "Labels are windows: every row of an affected segment between an event's start and end has is_anomaly=1 with its anomaly_id, anomaly_type and root_segment (empty when all segments are affected).",
+    "Events with is_anomaly=false are conditions the detectors should not alarm on: an ordinary day (seasonal), a weekend, a holiday, and missing-data gaps (no rows at all).",
+    "Odd seeds form the tuning split and even seeds the test split.",
+    "The CSV files are generated, not committed: kpieval regenerates them when missing and checks them against the sha256 here."
+  ]
+}

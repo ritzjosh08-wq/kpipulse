@@ -8,7 +8,7 @@ DATA     ?= ./data
 RATE     ?= 200000
 FUZZTIME ?= 20s
 
-.PHONY: help build run test cover bench fuzz lint demo demo-local loadtest docker clean
+.PHONY: help build run test cover bench fuzz lint demo demo-local loadtest docker clean eval-data eval-nab
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-11s %s\n",$$1,$$2}'
@@ -51,6 +51,12 @@ loadtest: build ## push RATE points/s for 20 s and print throughput and detectio
 
 docker: ## build the container image
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+eval-data: ## generate the labelled evaluation datasets into testdata/eval (24 seeds)
+	go run ./cmd/kpigen -mode=eval -seed=1 -seeds=24 -out=testdata/eval
+
+eval-nab: ## download the Numenta Anomaly Benchmark (MIT, not committed) into testdata/nab
+	@test -d testdata/nab/.git || git clone --depth 1 https://github.com/numenta/NAB.git testdata/nab
 
 clean: ## remove build outputs (keeps DATA)
 	rm -rf bin coverage.out $(DATA)-demo
