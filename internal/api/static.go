@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"path"
 	"strings"
-	"time"
 )
 
 // spa serves the embedded single-page dashboard.
@@ -21,12 +20,10 @@ import (
 type spa struct {
 	files http.Handler
 	fsys  fs.FS
-	index []byte
 }
 
 func newSPA(fsys fs.FS) *spa {
-	index, _ := fs.ReadFile(fsys, "index.html")
-	return &spa{files: http.FileServer(http.FS(fsys)), fsys: fsys, index: index}
+	return &spa{files: http.FileServer(http.FS(fsys)), fsys: fsys}
 }
 
 // securityHeaders are set on every dashboard response. The CSP allows only
@@ -72,7 +69,10 @@ func (s *spa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *spa) serveIndex(w http.ResponseWriter, r *http.Request) {
-	if s.index == nil {
+	// Read per request (about 10 kB, from memory when embedded) so a
+	// -web-dir checkout picks up edits without a restart.
+	index, err := fs.ReadFile(s.fsys, "index.html")
+	if err != nil {
 		writeError(w, r, http.StatusNotFound, "dashboard not embedded")
 		return
 	}
@@ -80,14 +80,11 @@ func (s *spa) serveIndex(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
-	h.Set("Last-Modified", startTime.UTC().Format(http.TimeFormat))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
-		w.Write(s.index)
+		w.Write(index)
 	}
 }
-
-var startTime = time.Now()
 
 // wantsHTML reports whether a request is a browser navigation. /metrics
 // serves the dashboard's Metrics page to browsers and the Prometheus text

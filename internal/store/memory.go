@@ -111,6 +111,10 @@ type SeriesQuery struct {
 	Step     time.Duration // 0: native resolution; otherwise downsample
 	Detector string        // "": ensemble band; else that detector's band
 	Limit    int           // keep the newest Limit points (after downsampling)
+	// MaxPoints caps the points returned with largest-triangle-three-
+	// buckets downsampling, which keeps the visual shape (peaks and dips)
+	// and every anomalous point. 0: no cap.
+	MaxPoints int
 }
 
 // Series returns a metric's history. With a Step larger than the bucket
@@ -157,12 +161,14 @@ func (m *Memory) Series(metric string, q SeriesQuery) (model.Series, bool) {
 	if q.Limit > 0 && len(pts) > q.Limit {
 		pts = pts[len(pts)-q.Limit:]
 	}
-	s := model.Series{Metric: metric, Points: pts}
-	if step > 0 {
-		s.Step = model.Duration(step)
-	} else if len(pts) > 1 {
-		s.Step = model.Duration(pts[1].TS.Sub(pts[0].TS))
+	if len(pts) > 1 && step == 0 {
+		step = pts[1].TS.Sub(pts[0].TS)
 	}
+	if q.MaxPoints > 0 {
+		pts = LTTB(pts, q.MaxPoints)
+	}
+	s := model.Series{Metric: metric, Points: pts}
+	s.Step = model.Duration(step)
 	return s, true
 }
 

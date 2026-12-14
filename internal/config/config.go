@@ -120,6 +120,9 @@ type MetricConfig struct {
 	Detectors   []string `json:"detectors"`  // overrides detectors.default
 	Related     []string `json:"related"`    // metrics to correlate in root cause
 	Dimensions  []string `json:"dimensions"` // drill-down dimensions; empty: all seen
+	// Better says which direction is good news: "up" (revenue), "down"
+	// (errors, latency) or "" (neither). The dashboard colours deltas by it.
+	Better string `json:"better,omitempty"`
 }
 
 // Aggregations supported by the bucketer.
@@ -130,7 +133,7 @@ func Default() Config {
 	c := Config{
 		Addr: ":8080", Bucket: model.Duration(time.Minute), Lateness: model.Duration(2 * time.Minute),
 		Shards: runtime.GOMAXPROCS(0), QueueSize: 65536, RetentionDays: 7,
-		SnapshotEvery: model.Duration(time.Minute), History: 1440,
+		SnapshotEvery: model.Duration(time.Minute), History: 2880,
 	}
 	c.Detectors.Default = []string{DetectorEWMA, DetectorRobustZ, DetectorSeasonal, DetectorCUSUM}
 	c.Detectors.Weights = map[string]float64{DetectorEWMA: 1, DetectorRobustZ: 1, DetectorSeasonal: 1.5, DetectorCUSUM: 0.75}
@@ -150,11 +153,11 @@ func Default() Config {
 	c.Server = ServerConfig{RateLimit: 100, Burst: 200}
 	related := []string{"revenue", "orders", "sessions", "checkout_errors", "latency_ms"}
 	c.Metrics = []MetricConfig{
-		{Name: "revenue", Description: "Gross revenue", Unit: "$", Agg: "sum", Related: related},
-		{Name: "orders", Description: "Completed orders", Agg: "sum", Related: related},
-		{Name: "sessions", Description: "Store visits", Agg: "sum", Related: related},
-		{Name: "checkout_errors", Description: "Failed checkout attempts", Agg: "sum", Related: related},
-		{Name: "latency_ms", Description: "Checkout latency", Unit: "ms", Agg: "avg", Related: related},
+		{Name: "revenue", Description: "Gross revenue", Unit: "$", Agg: "sum", Related: related, Better: "up"},
+		{Name: "orders", Description: "Completed orders", Agg: "sum", Related: related, Better: "up"},
+		{Name: "sessions", Description: "Store visits", Agg: "sum", Related: related, Better: "up"},
+		{Name: "checkout_errors", Description: "Failed checkout attempts", Agg: "sum", Related: related, Better: "down"},
+		{Name: "latency_ms", Description: "Checkout latency", Unit: "ms", Agg: "avg", Related: related, Better: "down"},
 	}
 	return c
 }
@@ -329,6 +332,9 @@ func (c *Config) Validate() error {
 			bad(f+".agg", "unknown aggregation %q (want sum, avg, min, max or count)", m.Agg)
 		}
 		checkNames(f+".detectors", m.Detectors)
+		if m.Better != "" && m.Better != "up" && m.Better != "down" {
+			bad(f+".better", "want up, down or empty, got %q", m.Better)
+		}
 	}
 	return errors.Join(errs...)
 }

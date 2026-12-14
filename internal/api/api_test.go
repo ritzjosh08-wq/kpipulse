@@ -463,3 +463,40 @@ func TestErrorShape(t *testing.T) {
 		})
 	}
 }
+
+func TestKPIExtras(t *testing.T) {
+	s, _, _ := newTestServer(t, nil)
+	h := s.Handler()
+	rec := do(h, "GET", "/api/kpis/revenue", "")
+	var v struct {
+		Better    string   `json:"better"`
+		Yesterday *float64 `json:"yesterday"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Better != "up" || v.Yesterday != nil {
+		t.Fatalf("%s %+v", rec.Body, v)
+	}
+	s.opts.Store.AddPoint("revenue", model.SeriesPoint{TS: t0.Add(10 * time.Minute), Value: 150, Expected: 100, Lower: 90, Upper: 110, Anomaly: true})
+	s.opts.Store.AddPoint("revenue", model.SeriesPoint{TS: t0.Add(11 * time.Minute), Value: 100, Expected: 100, Lower: 90, Upper: 110})
+	rec = do(h, "GET", "/api/kpis/revenue/series?max_points=4", "")
+	var ser struct {
+		Step   string `json:"step"`
+		Points []struct {
+			Anomaly bool `json:"anomaly"`
+		} `json:"points"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ser); err != nil || len(ser.Points) < 4 || len(ser.Points) > 5 || ser.Step != "1m0s" {
+		t.Fatalf("%s", rec.Body)
+	}
+	kept := 0
+	for _, p := range ser.Points {
+		if p.Anomaly {
+			kept++
+		}
+	}
+	if kept != 1 {
+		t.Fatalf("the anomaly must survive downsampling: %s", rec.Body)
+	}
+	if rec := do(h, "GET", "/api/kpis/revenue/series?max_points=-1", ""); rec.Code != 400 {
+		t.Fatalf("%d", rec.Code)
+	}
+}

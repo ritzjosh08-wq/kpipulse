@@ -73,7 +73,7 @@ type pointRecord struct {
 // next to replay the WAL.
 func Open(opts Options) (*Store, *Snapshot, error) {
 	if opts.History <= 0 {
-		opts.History = 1440
+		opts.History = 2880
 	}
 	if opts.MaxAnomalies <= 0 {
 		opts.MaxAnomalies = 10000

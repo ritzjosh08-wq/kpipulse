@@ -173,6 +173,10 @@ type kpiView struct {
 	store.MetricInfo
 	Detectors []string `json:"detectors"`
 	Related   []string `json:"related,omitempty"`
+	Better    string   `json:"better,omitempty"`
+	// Yesterday is the value 24 hours before Last (null when not kept), for
+	// day-over-day deltas.
+	Yesterday model.Num `json:"yesterday"`
 }
 
 func (s *Server) kpi(info store.MetricInfo) kpiView {
@@ -183,7 +187,11 @@ func (s *Server) kpi(info store.MetricInfo) kpiView {
 	if info.Unit == "" {
 		info.Unit = mc.Unit
 	}
-	return kpiView{MetricInfo: info, Detectors: s.opts.Config.DetectorsFor(info.Name), Related: mc.Related}
+	v := kpiView{MetricInfo: info, Detectors: s.opts.Config.DetectorsFor(info.Name), Related: mc.Related, Better: mc.Better, Yesterday: model.NaN()}
+	if step := s.opts.Config.Bucket.D(); !info.Last.TS.IsZero() && step > 0 {
+		v.Yesterday = model.Num(s.opts.Store.Values(info.Name, info.Last.TS.Add(-24*time.Hour), step, 1)[0])
+	}
+	return v
 }
 
 func (s *Server) listKPIs(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +236,10 @@ func (s *Server) getSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	if sq.Limit, err = intParam(q.Get("limit"), 0, 100000); err != nil {
 		writeError(w, r, http.StatusBadRequest, "limit: "+err.Error())
+		return
+	}
+	if sq.MaxPoints, err = intParam(q.Get("max_points"), 0, 100000); err != nil {
+		writeError(w, r, http.StatusBadRequest, "max_points: "+err.Error())
 		return
 	}
 	sq.Detector = q.Get("detector")
