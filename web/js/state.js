@@ -19,7 +19,7 @@ export function emit(event, data) {
   }
 }
 
-function load(key, def) {
+export function load(key, def) {
   try { const v = localStorage.getItem(key); return v === null ? def : JSON.parse(v); } catch { return def; }
 }
 export function save(key, v) {

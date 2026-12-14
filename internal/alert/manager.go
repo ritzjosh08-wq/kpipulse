@@ -280,10 +280,23 @@ func (m *Manager) evaluateRules(in *model.Incident, metric string) []Notificatio
 		}
 		m.notified[incKey], m.notified[fpKey] = now, now
 		m.sentSev[incKey] = in.Severity
-		in.Timeline = append(in.Timeline, model.TimelineEntry{TS: now, Kind: "alert", Message: fmt.Sprintf("notified via rule %q (%s)", r.Name, kind)})
+		in.Timeline = append(in.Timeline, model.TimelineEntry{TS: m.stamp(), Kind: "alert", Message: fmt.Sprintf("notified via rule %q (%s)", r.Name, kind)})
 		out = append(out, Notification{Kind: kind, Rule: r.Name, Incident: clone(in), Text: Text(kind, in), SentAt: now})
 	}
 	return out
+}
+
+// stamp is the time for timeline entries: the wall clock, or the newest
+// data time when data runs ahead of it (a compressed demo clock or a
+// replay), so an incident's timeline stays in order. Callers hold m.mu.
+func (m *Manager) stamp() time.Time {
+	t := m.opts.Now()
+	for _, seen := range m.lastSeen {
+		if seen.After(t) {
+			t = seen
+		}
+	}
+	return t
 }
 
 func (m *Manager) recent(key string, cooldown time.Duration, now time.Time) bool {
@@ -357,7 +370,7 @@ func (m *Manager) Ack(id, by, note string) (model.Incident, error) {
 		msg += ": " + note
 	}
 	in.State, in.AckedBy = model.StateAcknowledged, by
-	in.Timeline = append(in.Timeline, model.TimelineEntry{TS: m.opts.Now(), Kind: KindAcknowledged, Message: msg})
+	in.Timeline = append(in.Timeline, model.TimelineEntry{TS: m.stamp(), Kind: KindAcknowledged, Message: msg})
 	c := clone(in)
 	m.mu.Unlock()
 	m.emit([]change{{KindAcknowledged, c}}, nil)

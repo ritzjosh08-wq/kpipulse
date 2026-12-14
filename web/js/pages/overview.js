@@ -29,7 +29,12 @@ export function kpiDelta(k) {
 
 /** incidentTitle is the root-cause summary, or the metrics involved. */
 export function incidentTitle(inc) {
-  if (inc.root_cause && inc.root_cause.summary) return inc.root_cause.summary;
+  if (inc.root_cause && inc.root_cause.summary) {
+    const s = inc.root_cause.summary;
+    const cut = s.indexOf(". ");
+    const head = cut > 0 ? s.slice(0, cut) : s.replace(/\.$/, "");
+    return head.charAt(0).toUpperCase() + head.slice(1);
+  }
   return `Anomaly in ${inc.metrics.map(humanize).join(", ")}`;
 }
 
