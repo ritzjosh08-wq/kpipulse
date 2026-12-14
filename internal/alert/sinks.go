@@ -61,6 +61,7 @@ type WebhookSink struct {
 	URL        string
 	Client     *http.Client
 	MaxRetries int
+	Format     string        // "json" (default) or "slack"
 	BaseDelay  time.Duration // default 500ms
 	MaxDelay   time.Duration // default 30s
 	sleep      func(context.Context, time.Duration) error
@@ -79,7 +80,13 @@ type errPermanent struct{ error }
 
 // Send implements Sink.
 func (s *WebhookSink) Send(ctx context.Context, n Notification) error {
-	body, err := json.Marshal(n)
+	var body []byte
+	var err error
+	if s.Format == "slack" {
+		body, err = SlackPayload(n)
+	} else {
+		body, err = json.Marshal(n)
+	}
 	if err != nil {
 		return err
 	}

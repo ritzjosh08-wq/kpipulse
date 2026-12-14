@@ -50,6 +50,26 @@ func TestApplyEnv(t *testing.T) {
 				t.Errorf("llm %+v cooldown %s", c.LLM, c.Public.TriggerCooldown.D())
 			}
 		}, nil},
+		{"public URL from Render", env("RENDER_EXTERNAL_URL", "https://kpipulse.onrender.com/"), func(t *testing.T, c Config) {
+			if c.Server.PublicURL != "https://kpipulse.onrender.com" {
+				t.Errorf("public url %q", c.Server.PublicURL)
+			}
+		}, nil},
+		{"public URL from Fly", env("FLY_APP_NAME", "kpipulse-demo"), func(t *testing.T, c Config) {
+			if c.Server.PublicURL != "https://kpipulse-demo.fly.dev" {
+				t.Errorf("public url %q", c.Server.PublicURL)
+			}
+		}, nil},
+		{"explicit public URL wins", env("KPIPULSE_PUBLIC_URL", "https://kpi.example/", "RENDER_EXTERNAL_URL", "https://x.onrender.com"), func(t *testing.T, c Config) {
+			if c.Server.PublicURL != "https://kpi.example" {
+				t.Errorf("public url %q", c.Server.PublicURL)
+			}
+		}, nil},
+		{"llm settings", env("KPIPULSE_LLM_MODEL", "claude-sonnet-5-5", "KPIPULSE_LLM_EFFORT", "medium", "KPIPULSE_LLM_BASE_URL", "http://proxy:8080"), func(t *testing.T, c Config) {
+			if c.LLM.Model != "claude-sonnet-5-5" || c.LLM.Effort != "medium" || c.LLM.BaseURL != "http://proxy:8080" {
+				t.Errorf("llm %+v", c.LLM)
+			}
+		}, nil},
 		{"every bad value is reported", env("PORT", "http", "KPIPULSE_DEMO", "maybe", "KPIPULSE_SHARDS", "four", "KPIPULSE_BUCKET", "soon", "KPIPULSE_RATE_LIMIT", "fast"),
 			nil, []string{"PORT", "KPIPULSE_DEMO", "KPIPULSE_SHARDS", "KPIPULSE_BUCKET", "KPIPULSE_RATE_LIMIT"}},
 	}

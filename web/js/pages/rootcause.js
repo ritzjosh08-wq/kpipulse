@@ -11,6 +11,7 @@ import { BarChart } from "../charts/bars.js";
 import { overlay } from "../charts/sparkline.js";
 import { toPoints } from "../charts/scale.js";
 import { incidentTitle } from "./overview.js";
+import { summaryCard } from "../summary.js";
 
 const MAX_BARS = 6;
 const same = (a, b) => a.length === b.length && a.every((d, i) => d.name === b[i].name && d.value === b[i].value);
@@ -64,7 +65,7 @@ export default {
       <div id="rc-body"></div>`;
     const $ = (id) => el.querySelector("#" + id);
     const offs = [];
-    let bars = null, level = [], dim = null, sig = "", corrSeq = 0;
+    let bars = null, level = [], dim = null, sig = "", corrSeq = 0, card = null;
 
     function picker(current) {
       const list = state.incidents.filter((i) => i.root_cause && i.root_cause.metric).sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
@@ -104,7 +105,8 @@ export default {
       if (!dim || !(rc.dimensions || []).some((d) => d.dimension === dim)) dim = (rc.top_path && rc.top_path[0] && rc.top_path[0].name) || (rc.dimensions[0] && rc.dimensions[0].dimension);
       const t = now();
       body.innerHTML = `
-        <section class="panel rc-hero" aria-labelledby="rc-h">
+        <div id="rc-sum-slot"></div>
+        <section class="panel rc-hero section-gap" aria-labelledby="rc-h">
           <h2 class="rc-headline" id="rc-h">${headline(rc)}</h2>
           <div class="rc-meta">
             ${sevBadge(inc.severity)}${stateBadge(inc.state)}
@@ -131,6 +133,9 @@ export default {
         </section>
         ${rc.explanations && rc.explanations.length ? `<section class="panel section-gap" aria-labelledby="rc-how-h"><div class="panel-head"><h2 id="rc-how-h">How this was found</h2></div>
           <div class="panel-body"><ol class="rc-steps">${rc.explanations.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div></section>` : ""}`;
+      if (card && card.dataset.incident !== inc.id) { card.destroy(); card = null; }
+      if (!card) { card = summaryCard(inc.id, { headingId: "rc-sum-h" }); card.dataset.incident = inc.id; }
+      $("rc-sum-slot").replaceWith(card);
       drill(rc, unit);
       correlations(rc);
     }
@@ -268,6 +273,7 @@ export default {
       unmount() {
         offs.forEach((f) => f());
         if (bars) bars.destroy();
+        if (card) card.destroy();
       },
     };
   },

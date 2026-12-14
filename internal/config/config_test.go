@@ -39,6 +39,10 @@ func TestValidate(t *testing.T) {
 		{"dup metric", func(c *Config) { c.Metrics = append(c.Metrics, MetricConfig{Name: "revenue"}) }, []string{"duplicate"}},
 		{"bad agg", func(c *Config) { c.Metrics[0].Agg = "median" }, []string{"metrics[0].agg"}},
 		{"webhook url", func(c *Config) { c.Alerts.Webhooks = []Webhook{{Name: "x"}} }, []string{"webhooks[0].url"}},
+		{"webhook format", func(c *Config) { c.Alerts.Webhooks = []Webhook{{URL: "https://h.example", Format: "teams"}} }, []string{"webhooks[0].format"}},
+		{"slack webhook ok", func(c *Config) { c.Alerts.Webhooks = []Webhook{{URL: "https://hooks.slack.com/x", Format: "slack"}} }, nil},
+		{"public url scheme", func(c *Config) { c.Server.PublicURL = "kpi.example" }, []string{"server.public_url"}},
+		{"llm base url scheme", func(c *Config) { c.LLM.BaseURL = "api.anthropic.com" }, []string{"llm.base_url"}},
 		{"several at once", func(c *Config) { c.Shards = 0; c.QueueSize = 0 }, []string{"shards", "queue_size"}},
 		{"bad glob", func(c *Config) { c.Alerts.Rules[0].Metric = "[" }, []string{"rules[0].metric"}},
 	}

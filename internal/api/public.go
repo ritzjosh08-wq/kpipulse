@@ -65,6 +65,7 @@ type TriggerGuard struct {
 	cooldown time.Duration
 	perHour  int
 	now      func() time.Time
+	what     string // "incident", "summary regeneration"
 
 	mu     sync.Mutex
 	last   map[string]time.Time
@@ -77,7 +78,7 @@ func NewTriggerGuard(cooldown time.Duration, perHour int, now func() time.Time) 
 	if now == nil {
 		now = time.Now
 	}
-	return &TriggerGuard{cooldown: cooldown, perHour: perHour, now: now, last: map[string]time.Time{}}
+	return &TriggerGuard{cooldown: cooldown, perHour: perHour, now: now, what: "incident", last: map[string]time.Time{}}
 }
 
 // Allow records a trigger by client, or reports why not and how long to
@@ -92,7 +93,7 @@ func (g *TriggerGuard) Allow(client string) (ok bool, retry time.Duration, why s
 		}
 	}
 	if t, seen := g.last[client]; seen && g.cooldown > 0 {
-		return false, g.cooldown - now.Sub(t), "one incident per client every " + g.cooldown.String()
+		return false, g.cooldown - now.Sub(t), "one " + g.what + " per client every " + g.cooldown.String()
 	}
 	i := 0
 	for i < len(g.recent) && now.Sub(g.recent[i]) >= time.Hour {
@@ -100,7 +101,7 @@ func (g *TriggerGuard) Allow(client string) (ok bool, retry time.Duration, why s
 	}
 	g.recent = g.recent[i:]
 	if g.perHour > 0 && len(g.recent) >= g.perHour {
-		return false, time.Hour - now.Sub(g.recent[0]), "the demo's hourly incident budget is used up"
+		return false, time.Hour - now.Sub(g.recent[0]), "the hourly " + g.what + " budget is used up"
 	}
 	g.recent = append(g.recent, now)
 	if g.cooldown > 0 {

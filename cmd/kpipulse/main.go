@@ -185,7 +185,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		opts.cfg.DataDir = dir
 	}
 	log.Info("effective config", "version", version, "metrics", len(opts.cfg.Metrics), "config", string(opts.cfg.Redacted()))
-	ao := AppOptions{Version: version, Logger: log, DemoSpeed: opts.cfg.Demo.Speed}
+	// The key is read here and handed to the summarizer only: it is not part
+	// of the config, so it is never printed, logged or sent to the browser.
+	ao := AppOptions{Version: version, Logger: log, DemoSpeed: opts.cfg.Demo.Speed, AnthropicKey: os.Getenv("ANTHROPIC_API_KEY")}
 	if opts.webDir != "" {
 		if _, err := os.Stat(filepath.Join(opts.webDir, "index.html")); err != nil {
 			return fmt.Errorf("-web-dir: %w", err)

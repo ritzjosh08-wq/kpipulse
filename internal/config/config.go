@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
@@ -74,10 +75,12 @@ type PublicConfig struct {
 // API key is never part of the config: it is read from ANTHROPIC_API_KEY.
 type LLMConfig struct {
 	Model           string         `json:"model"`
-	Effort          string         `json:"effort"`             // output_config.effort: low, medium, high
-	MaxCallsPerHour int            `json:"max_calls_per_hour"` // global budget
+	Effort          string         `json:"effort"`             // output_config.effort: low, medium, high, xhigh, max
+	MaxCallsPerHour int            `json:"max_calls_per_hour"` // global budget; 0 is unlimited
 	Workers         int            `json:"workers"`            // concurrent summary requests
-	Timeout         model.Duration `json:"timeout"`            // per request, retries included
+	Timeout         model.Duration `json:"timeout"`            // per attempt; 429/5xx are retried twice
+	// BaseURL overrides https://api.anthropic.com, e.g. for an egress proxy.
+	BaseURL string `json:"base_url,omitempty"`
 }
 
 // DetectorConfig tunes the detector suite.
@@ -127,6 +130,9 @@ type Webhook struct {
 	Name       string `json:"name"`
 	URL        string `json:"url"`
 	MaxRetries int    `json:"max_retries"`
+	// Format is "json" (default: the notification as JSON) or "slack"
+	// (Block Kit message for a Slack incoming webhook).
+	Format string `json:"format"`
 }
 
 // AlertConfig configures alerting.
@@ -151,6 +157,9 @@ type ServerConfig struct {
 	// X-Forwarded-For hop) instead of the TCP peer. Enable it only behind a
 	// proxy that sets them, such as Render or Fly.io.
 	TrustProxy bool `json:"trust_proxy"`
+	// PublicURL is the dashboard's external base URL, used for links in
+	// alerts, e.g. https://kpipulse.onrender.com.
+	PublicURL string `json:"public_url"`
 }
 
 // MetricConfig describes one metric.
@@ -357,9 +366,15 @@ func (c *Config) Validate() error {
 		if w.URL == "" {
 			bad(fmt.Sprintf("alerts.webhooks[%d].url", i), "is required")
 		}
+		if w.Format != "" && w.Format != "json" && w.Format != "slack" {
+			bad(fmt.Sprintf("alerts.webhooks[%d].format", i), "want json or slack, got %q", w.Format)
+		}
 	}
 	if c.Alerts.ResolveAfter < 1 {
 		bad("alerts.resolve_after", "must be at least 1")
+	}
+	if u := c.Server.PublicURL; u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		bad("server.public_url", "must start with http:// or https://")
 	}
 	if c.Server.RateLimit < 0 {
 		bad("server.rate_limit", "must not be negative")
@@ -380,6 +395,9 @@ func (c *Config) Validate() error {
 	case "low", "medium", "high", "xhigh", "max":
 	default:
 		bad("llm.effort", "want low, medium, high, xhigh or max, got %q", c.LLM.Effort)
+	}
+	if u := c.LLM.BaseURL; u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		bad("llm.base_url", "must start with http:// or https://")
 	}
 	if c.LLM.Model == "" {
 		bad("llm.model", "is required")

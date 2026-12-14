@@ -693,3 +693,27 @@ dialog[open] { animation: dialog-in var(--duration-base) var(--ease-out); }
 @keyframes waking { 50% { transform: scale(1.08); opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { .waking-pulse { animation: none; } }
 @media (max-width: 767.98px) { .public-banner { margin: var(--space-2) var(--space-3) 0; } }
+
+/* Incident summary card */
+.sum-card { padding: var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); }
+.sum-card.is-ai { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.sum-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.sum-head .section-title { margin: 0; }
+.sum-badge { gap: 4px; }
+.sum-badge.ai { background: var(--accent-soft); color: var(--accent-text); }
+.sum-badge-skel { width: 96px; height: 20px; border-radius: var(--radius-full); }
+.sum-pending, .sum-asof { font-size: var(--text-sm); color: var(--text-muted); }
+.sum-asof { margin-left: auto; }
+.sum-pending::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); animation: sum-pulse 1.2s ease-in-out infinite; vertical-align: 1px; }
+@keyframes sum-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .sum-pending::before { animation: none; } }
+.sum-headline { margin: 0; font-weight: 600; font-size: var(--text-md, 1rem); color: var(--text); }
+.sum-narrative { margin: 0; color: var(--text); line-height: 1.55; }
+.sum-cause { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2); }
+.sum-cause dt, .sum-label { font-size: var(--text-sm); color: var(--text-muted); font-weight: 500; }
+.sum-cause dd { margin: 0; }
+.sum-checks ul { margin: var(--space-1) 0 0; padding-left: 1.2em; }
+.sum-checks li { margin: 2px 0; }
+.sum-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; margin-top: var(--space-1); }
+.sum-error { margin: 0; color: var(--text-muted); }
+@media (max-width: 640px) { .sum-cause { grid-template-columns: 1fr; gap: 2px; } }

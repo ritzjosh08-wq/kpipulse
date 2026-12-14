@@ -3,6 +3,7 @@
 // the anomaly chart zoomed to the incident, the root cause summary, and
 // Acknowledge / Resolve with optimistic updates.
 
+import { summaryCard } from "../summary.js";
 import { api } from "../api.js";
 import { esc, humanize, relTime, duration, stamp, segTags, segLabel } from "../format.js";
 import { state, on, now, load, save, loadIncidents, loadSeries, upsertIncident } from "../state.js";
@@ -60,7 +61,7 @@ function openDetail(id, { onClose }) {
   panel.setAttribute("aria-labelledby", "so-title");
   document.body.append(scrim, panel);
   document.getElementById("app").setAttribute("inert", "");
-  let chart = null, metric = null, chartSeq = 0, busy = false, chartKey = "";
+  let chart = null, metric = null, chartSeq = 0, busy = false, chartKey = "", card = null;
 
   const close = () => onClose();
   scrim.addEventListener("click", close);
@@ -111,6 +112,7 @@ function openDetail(id, { onClose }) {
         <button class="icon-btn" type="button" data-close aria-label="Close incident">${icon("x")}</button>
       </div>
       <div class="slideover-body">
+        <div id="so-sum-slot"></div>
         <div class="facts">
           <div class="fact"><div class="label">Started</div><div class="value" title="${esc(stamp(started))}">${esc(relTime(inc.start, t))}</div></div>
           <div class="fact"><div class="label">Duration</div><div class="value">${esc(duration(endOf(inc) - started))}${inc.state === "resolved" ? "" : " so far"}</div></div>
@@ -140,6 +142,9 @@ function openDetail(id, { onClose }) {
         ${inc.state === "open" ? `<button class="btn btn-secondary" type="button" data-action="ack"${busy ? " disabled" : ""}>${icon("check", "icon-sm")}Acknowledge</button>` : ""}
         ${inc.state !== "resolved" ? `<button class="btn btn-primary" type="button" data-action="resolve"${busy ? " disabled" : ""}>Resolve</button>` : ""}
       </div>`;
+    // the summary card keeps its own state (and SSE subscription)
+    if (!card) card = summaryCard(inc.id, { headingId: "so-sum-h" });
+    panel.querySelector("#so-sum-slot").replaceWith(card);
     // keep the chart element (and its state) across re-renders
     const slot = panel.querySelector("#so-chart-slot");
     const key = metric + "|" + inc.start + "|" + (inc.end || "");
@@ -241,6 +246,7 @@ function openDetail(id, { onClose }) {
     destroy(restoreFocus = true) {
       offs.forEach((f) => f());
       if (chart) chart.destroy();
+      if (card) card.destroy();
       scrim.remove();
       panel.remove();
       document.getElementById("app").removeAttribute("inert");

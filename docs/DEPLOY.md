@@ -11,6 +11,21 @@ two environment variables:
 | `KPIPULSE_TRUST_PROXY` | `true` | per-visitor limits use the client IP from the platform proxy's headers |
 | `ANTHROPIC_API_KEY` | *secret, optional* | enables AI incident summaries; without it, template summaries are used |
 
+Optional knobs for the summaries (defaults shown):
+
+| Variable | Default | Effect |
+|---|---|---|
+| `KPIPULSE_LLM_MODEL` | `claude-opus-5-5` | model for summaries |
+| `KPIPULSE_LLM_EFFORT` | `low` | `output_config.effort` |
+| `KPIPULSE_LLM_MAX_CALLS_PER_HOUR` | `30` | hard cap on API calls per rolling hour, regenerations included; past it the template is shown |
+| `KPIPULSE_LLM_TIMEOUT` | `15s` | per attempt; 429, 5xx and 529 are retried twice with backoff |
+| `KPIPULSE_LLM_BASE_URL` | `https://api.anthropic.com` | for an egress proxy |
+| `KPIPULSE_PUBLIC_URL` | detected on Render and Fly | base of the incident links in webhooks and copied summaries |
+
+The key is read from the environment only. It is never logged, written to
+the data directory, returned by the API or sent to the browser; the logs
+say only `ai summaries on` with the model, effort and budget.
+
 Two configurations are in the repository root: `render.yaml` (Render
 Blueprint, recommended, free) and `fly.toml` (Fly.io). Both build the
 root `Dockerfile` and health-check `/healthz`.

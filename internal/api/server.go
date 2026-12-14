@@ -31,6 +31,7 @@ import (
 	"github.com/ritzjosh08-wq/kpipulse/internal/ingest"
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 	"github.com/ritzjosh08-wq/kpipulse/internal/store"
+	"github.com/ritzjosh08-wq/kpipulse/internal/summarize"
 )
 
 // Options wire the server to the rest of the system.
@@ -52,6 +53,8 @@ type Options struct {
 	// /readyz answers 503 meanwhile so the UI can show "waking up".
 	Warming func() bool
 	Now     func() time.Time
+	// Summaries serves incident summaries; nil: no summary field or routes.
+	Summaries *summarize.Service
 }
 
 // Server is the HTTP front end.
@@ -67,6 +70,7 @@ type Server struct {
 	started  time.Time
 	streams  atomic.Int64  // open /api/stream connections
 	triggers *TriggerGuard // public mode only
+	regens   *TriggerGuard // summary regeneration
 }
 
 // New builds the server and its routes.
@@ -93,6 +97,7 @@ func New(opts Options) *Server {
 	if pc := opts.Config.Public; pc.Enabled {
 		s.triggers = NewTriggerGuard(pc.TriggerCooldown.D(), pc.TriggerPerHour, opts.Now)
 	}
+	s.regens = regenGuard(s.public(), opts.Now)
 	s.base, s.cancel = context.WithCancel(context.Background())
 	s.routes()
 	isStream := func(r *http.Request) bool { return r.URL.Path == "/api/stream" }
@@ -138,6 +143,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/incidents/{id}", s.getIncident)
 	m.HandleFunc("POST /api/incidents/{id}/ack", s.ackIncident)
 	m.HandleFunc("POST /api/incidents/{id}/resolve", s.resolveIncident)
+	m.HandleFunc("GET /api/incidents/{id}/summary", s.getSummary)
+	m.HandleFunc("POST /api/incidents/{id}/summary:regenerate", s.regenerateSummary)
 	m.HandleFunc("GET /api/stream", s.stream)
 	if s.opts.Demo != nil {
 		m.HandleFunc("GET /api/demo", s.demoStatus)
@@ -325,11 +332,7 @@ func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "limit: "+err.Error())
 		return
 	}
-	out := s.opts.Alerts.List(state, limit)
-	if out == nil {
-		out = []model.Incident{}
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, s.views(s.opts.Alerts.List(state, limit)))
 }
 
 func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +341,7 @@ func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "incident not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, in)
+	writeJSON(w, http.StatusOK, s.view(in, true))
 }
 
 type actionBody struct {

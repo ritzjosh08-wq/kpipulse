@@ -76,7 +76,12 @@ func FactsFrom(in *model.Incident, step time.Duration) IncidentFacts {
 		Severity:     in.Severity.String(),
 		AnomalyCount: len(in.Anomalies),
 	}
-	if len(in.Metrics) > 0 {
+	// The primary metric is the one the root-cause report explains, so its
+	// segments and correlations describe it; otherwise the first metric.
+	switch {
+	case in.RootCause != nil && in.RootCause.Metric != "" && in.HasMetric(in.RootCause.Metric):
+		f.Metric = in.RootCause.Metric
+	case len(in.Metrics) > 0:
 		f.Metric = in.Metrics[0]
 	}
 	if d := in.End.Sub(in.Start) + step; d > 0 {
@@ -128,7 +133,9 @@ func FactsFrom(in *model.Incident, step time.Duration) IncidentFacts {
 		f.Direction = peak.Direction()
 	}
 	rc := in.RootCause
-	if rc != nil && rc.Metric == f.Metric {
+	// the root-cause bucket is the one explained; a report without values
+	// (no breakdown possible) keeps the peak anomaly's numbers
+	if rc != nil && rc.Metric == f.Metric && (rc.Actual != 0 || rc.Expected != 0) {
 		actual, expected = rc.Actual, rc.Expected
 		if rc.Delta < 0 {
 			f.Direction = "drop"
@@ -141,7 +148,7 @@ func FactsFrom(in *model.Incident, step time.Duration) IncidentFacts {
 		f.DeviationPct = round((actual-expected)/math.Abs(expected)*100, 1)
 	}
 
-	if rc != nil {
+	if rc != nil && rc.Metric == f.Metric {
 		f.TopSegments = topSegments(rc)
 		for _, d := range rc.TopPath {
 			f.DrillDown = append(f.DrillDown, d.String())

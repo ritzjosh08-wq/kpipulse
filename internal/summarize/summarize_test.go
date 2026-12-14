@@ -135,3 +135,27 @@ func TestFactsDeterministic(t *testing.T) {
 		t.Error("facts leak raw bounds")
 	}
 }
+
+func TestFactsEmptyRootCauseKeepsPeak(t *testing.T) {
+	in := loadIncident(t, "no_root_cause")
+	in.RootCause = &model.RootCauseReport{Metric: "signups", Summary: "no breakdown"}
+	f := FactsFrom(in, time.Minute)
+	if f.Actual != 3 || f.Expected != 14.2 || f.DeviationPct != -78.9 || f.Direction != "drop" {
+		t.Errorf("%+v", f)
+	}
+}
+
+func TestFactsPrimaryMetricIsTheExplainedOne(t *testing.T) {
+	in := loadIncident(t, "localized_drop")
+	in.Metrics = []string{"orders", "checkout_conversion"} // root cause explains the second
+	f := FactsFrom(in, time.Minute)
+	if f.Metric != "checkout_conversion" || f.OtherMetrics[0] != "orders" || f.Actual != 0.0219 || len(f.TopSegments) == 0 {
+		t.Errorf("%+v", f)
+	}
+	// a report about a metric outside the incident is not used
+	in.RootCause.Metric = "elsewhere"
+	f = FactsFrom(in, time.Minute)
+	if f.Metric != "orders" || f.TopSegments != nil || f.Correlated != nil {
+		t.Errorf("%+v", f)
+	}
+}

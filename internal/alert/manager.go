@@ -28,6 +28,7 @@ import (
 
 	"github.com/ritzjosh08-wq/kpipulse/internal/config"
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
+	"github.com/ritzjosh08-wq/kpipulse/internal/summarize"
 )
 
 // ErrNotFound is returned for an unknown incident ID.
@@ -56,6 +57,10 @@ type Notification struct {
 	Incident model.Incident `json:"incident"`
 	Text     string         `json:"text"`
 	SentAt   time.Time      `json:"sent_at"`
+	// Summary is the incident summary at send time (AI or template).
+	Summary *summarize.Summary `json:"summary,omitempty"`
+	// Link opens the incident in the dashboard, when a public URL is set.
+	Link string `json:"link,omitempty"`
 }
 
 // Options configure a Manager.

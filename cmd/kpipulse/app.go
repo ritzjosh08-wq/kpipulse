@@ -21,6 +21,7 @@ import (
 	"github.com/ritzjosh08-wq/kpipulse/internal/model"
 	"github.com/ritzjosh08-wq/kpipulse/internal/rootcause"
 	"github.com/ritzjosh08-wq/kpipulse/internal/store"
+	"github.com/ritzjosh08-wq/kpipulse/internal/summarize"
 	"github.com/ritzjosh08-wq/kpipulse/internal/window"
 	"github.com/ritzjosh08-wq/kpipulse/web"
 )
@@ -42,6 +43,7 @@ type App struct {
 	Server *api.Server
 	Stats  *Stats
 	Demo   *demo.Runner // built-in data generator, started by -demo or the UI
+	Sums   *summarize.Service
 
 	procs []*detect.Processor
 
@@ -60,6 +62,10 @@ type AppOptions struct {
 	Web fs.FS
 	// DemoSpeed is the demo generator's time compression (default 30x).
 	DemoSpeed float64
+	// AnthropicKey enables AI incident summaries; empty: template only.
+	AnthropicKey string
+	// LLMBaseURL overrides the Claude API address (tests).
+	LLMBaseURL string
 }
 
 func webFS(override fs.FS) fs.FS {
@@ -94,16 +100,36 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 		alert.FuncSink{SinkName: "feed", Fn: func(n alert.Notification) { a.publish("alert", n) }},
 	}
 	for _, wh := range cfg.Alerts.Webhooks {
-		sinks = append(sinks, &alert.WebhookSink{SinkName: wh.Name, URL: wh.URL, MaxRetries: wh.MaxRetries})
+		sinks = append(sinks, &alert.WebhookSink{SinkName: wh.Name, URL: wh.URL, MaxRetries: wh.MaxRetries, Format: wh.Format})
 	}
 	a.Disp = alert.NewDispatcher(sinks, 256, o.Logger)
+	a.Sums = summarize.NewService(summarize.ServiceOptions{
+		Summarizer: summarize.New(o.AnthropicKey, summarize.ClaudeConfig{
+			Model: cfg.LLM.Model, Effort: cfg.LLM.Effort, MaxCallsPerHour: cfg.LLM.MaxCallsPerHour,
+			Timeout: cfg.LLM.Timeout.D(), BaseURL: firstNonEmpty(o.LLMBaseURL, cfg.LLM.BaseURL), Metrics: summarize.NewMetrics(a.Stats.Reg),
+		}, o.Logger),
+		Workers: cfg.LLM.Workers, Logger: o.Logger, Now: o.Now,
+		OnReady: func(id string, s summarize.Summary) {
+			a.publish("summary", map[string]any{"incident_id": id, "summary": s})
+		},
+	})
 	a.Alerts = alert.NewManager(cfg.Alerts, alert.Options{
-		Step: cfg.Bucket.D(), Now: o.Now, Notify: a.Disp.Send, MaxIncidents: cfg.MaxIncidents,
+		Step: cfg.Bucket.D(), Now: o.Now, MaxIncidents: cfg.MaxIncidents,
+		Notify: func(n alert.Notification) {
+			sum := a.Sums.Peek(summarize.FactsFrom(&n.Incident, cfg.Bucket.D()))
+			n.Summary = &sum
+			if cfg.Server.PublicURL != "" {
+				n.Link = cfg.Server.PublicURL + "/incidents/" + n.Incident.ID
+			}
+			a.Disp.Send(n)
+		},
 		OnChange: func(kind string, in model.Incident) {
 			if err := st.AppendIncident(in); err != nil {
 				a.log.Error("wal: incident", "err", err)
 			}
-			a.publish("incident", map[string]any{"kind": kind, "incident": in})
+			// asks for an AI summary when the facts changed (rate-limited)
+			sum, _ := a.Sums.Summary(summarize.FactsFrom(&in, cfg.Bucket.D()))
+			a.publish("incident", map[string]any{"kind": kind, "incident": in, "summary": sum})
 		},
 	})
 
@@ -135,7 +161,7 @@ func NewApp(cfg config.Config, o AppOptions) (*App, error) {
 	a.Server = api.New(api.Options{
 		Config: cfg, Store: st, Alerts: a.Alerts, Ingest: a.Pipe, Ready: a.Pipe.Ready, Hub: a.Hub,
 		Metrics: a.metricsHandler(), Pprof: o.Pprof, Static: webFS(o.Web), Logger: o.Logger, Version: o.Version,
-		Demo: a.Demo, Warming: a.Demo.WarmingUp,
+		Demo: a.Demo, Warming: a.Demo.WarmingUp, Summaries: a.Sums,
 	})
 	return a, nil
 }
@@ -470,6 +496,7 @@ func (a *App) Run(ctx context.Context, ln net.Listener, o RunOptions) error {
 			a.log.Error("final snapshot failed", "err", err)
 		}
 	}
+	a.Sums.Close() // cancels AI calls in flight
 	dctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	if err := a.Disp.Close(dctx); err != nil {
@@ -501,4 +528,13 @@ func (a *App) logMemory(ctx context.Context, every time.Duration) {
 				"incidents", len(a.Alerts.List("", 0)))
 		}
 	}
+}
+
+func firstNonEmpty(xs ...string) string {
+	for _, x := range xs {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
 }

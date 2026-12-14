@@ -38,6 +38,7 @@ var envVars = []envVar{
 	{"BURST", "API rate-limit burst", intVar(func(c *Config) *int { return &c.Server.Burst })},
 	{"CORS_ORIGINS", "comma-separated allowed origins", func(c *Config, v string) error { c.Server.CORSOrigins = splitList(v); return nil }},
 	{"MAX_STREAM_CLIENTS", "concurrent SSE clients; 0 is unlimited", intVar(func(c *Config) *int { return &c.Server.MaxStreamClients })},
+	{"PUBLIC_URL", "external base URL for links in alerts (default: Render's RENDER_EXTERNAL_URL)", func(c *Config, v string) error { c.Server.PublicURL = strings.TrimRight(v, "/"); return nil }},
 	{"TRUST_PROXY", "take client IPs from proxy headers", boolVar(func(c *Config) *bool { return &c.Server.TrustProxy })},
 	{"PPROF", "serve /debug/pprof", boolVar(func(c *Config) *bool { return &c.Server.Pprof })},
 	{"DEMO", "start the built-in demo shop", boolVar(func(c *Config) *bool { return &c.Demo.Enabled })},
@@ -49,7 +50,8 @@ var envVars = []envVar{
 	{"LLM_EFFORT", "output_config.effort for summaries", func(c *Config, v string) error { c.LLM.Effort = v; return nil }},
 	{"LLM_MAX_CALLS_PER_HOUR", "global budget of summary requests", intVar(func(c *Config) *int { return &c.LLM.MaxCallsPerHour })},
 	{"LLM_WORKERS", "concurrent summary requests", intVar(func(c *Config) *int { return &c.LLM.Workers })},
-	{"LLM_TIMEOUT", "per-summary timeout, retries included", durationVar(func(c *Config) *model.Duration { return &c.LLM.Timeout })},
+	{"LLM_BASE_URL", "Claude API base URL (default https://api.anthropic.com)", func(c *Config, v string) error { c.LLM.BaseURL = v; return nil }},
+	{"LLM_TIMEOUT", "Claude API timeout per attempt", durationVar(func(c *Config) *model.Duration { return &c.LLM.Timeout })},
 }
 
 // EnvNames returns the supported variable names with their help text,
@@ -80,6 +82,14 @@ func ApplyEnv(c *Config, lookup func(string) (string, bool)) error {
 		}
 		if err := e.set(c, strings.TrimSpace(v)); err != nil {
 			errs = append(errs, fmt.Errorf("%s%s: %w", EnvPrefix, e.name, err))
+		}
+	}
+	// links in alerts: the platform's own URL when none is configured
+	if c.Server.PublicURL == "" {
+		if u, ok := lookup("RENDER_EXTERNAL_URL"); ok && u != "" {
+			c.Server.PublicURL = strings.TrimRight(u, "/")
+		} else if app, ok := lookup("FLY_APP_NAME"); ok && app != "" {
+			c.Server.PublicURL = "https://" + app + ".fly.dev"
 		}
 	}
 	return errors.Join(errs...)

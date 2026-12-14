@@ -57,7 +57,7 @@ func TestServiceRefreshAndRegenerate(t *testing.T) {
 	var mu sync.Mutex
 	now := fixedNow()
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	steps := make([]step, 4)
+	steps := make([]step, 5)
 	for i := range steps {
 		steps[i] = step{status: 200, body: reply("end_turn", goodText(t))}
 	}
@@ -83,6 +83,15 @@ func TestServiceRefreshAndRegenerate(t *testing.T) {
 	if got, pending := s.Summary(changed); got.Source != SourceClaude || pending || api.calls.Load() != 1 {
 		t.Fatalf("inside refresh window: %v %v calls=%d", got.Source, pending, api.calls.Load())
 	}
+	// a new headline (status change) refreshes at once
+	resolved := changed
+	resolved.Status = "resolved"
+	if _, pending := s.Summary(resolved); !pending {
+		t.Fatal("status change must refresh within the window")
+	}
+	wait(2)
+	changed = resolved
+	changed.AnomalyCount++
 	// after the window it refreshes
 	mu.Lock()
 	now = now.Add(2 * time.Minute)
@@ -90,7 +99,7 @@ func TestServiceRefreshAndRegenerate(t *testing.T) {
 	if _, pending := s.Summary(changed); !pending {
 		t.Fatal("expected a refresh")
 	}
-	wait(2)
+	wait(3)
 	// explicit regenerate ignores the window
 	if err := s.Regenerate(changed); err != nil {
 		t.Fatal(err)
@@ -98,8 +107,8 @@ func TestServiceRefreshAndRegenerate(t *testing.T) {
 	if err := s.Regenerate(changed); !errors.Is(err, ErrPending) {
 		t.Errorf("second regenerate: %v", err)
 	}
-	wait(3)
-	if api.calls.Load() != 3 {
+	wait(4)
+	if api.calls.Load() != 4 {
 		t.Errorf("calls %d", api.calls.Load())
 	}
 }
@@ -131,5 +140,32 @@ func TestServiceEvicts(t *testing.T) {
 	defer s.mu.Unlock()
 	if _, ok := s.entries["a"]; ok || len(s.entries) != 2 || s.entries["c"] == nil {
 		t.Errorf("entries %v", s.entries)
+	}
+}
+
+func TestMaterial(t *testing.T) {
+	base := FactsFrom(loadIncident(t, "localized_drop"), time.Minute) // -31.8%
+	tests := []struct {
+		name   string
+		mutate func(*IncidentFacts)
+		same   bool
+	}{
+		{"more anomalies", func(f *IncidentFacts) { f.AnomalyCount += 5; f.Actual = 0.02 }, true},
+		{"slightly bigger", func(f *IncidentFacts) { f.DeviationPct = -36 }, true},
+		{"twice as big", func(f *IncidentFacts) { f.DeviationPct = -70 }, false},
+		{"severity", func(f *IncidentFacts) { f.Severity = "warning" }, false},
+		{"status", func(f *IncidentFacts) { f.Status = "resolved" }, false},
+		{"segment", func(f *IncidentFacts) { f.DrillDown = []string{"region=us"} }, false},
+		{"metric", func(f *IncidentFacts) { f.Metric = "orders" }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := base
+			f.DrillDown = append([]string(nil), base.DrillDown...)
+			tt.mutate(&f)
+			if (material(f) == material(base)) != tt.same {
+				t.Errorf("material %q vs %q, want same=%v", material(f), material(base), tt.same)
+			}
+		})
 	}
 }

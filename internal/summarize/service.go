@@ -3,7 +3,10 @@ package summarize
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
+	"strings"
 	"sync"
 	"time"
 )
@@ -62,6 +65,7 @@ type Service struct {
 
 type entry struct {
 	summary  Summary   // last summary served, AI or template
+	material string    // headline facts the last AI request described
 	lastAI   time.Time // when an AI summary was last requested
 	pending  bool
 	lastSeen time.Time
@@ -135,7 +139,10 @@ func (s *Service) Summary(f IncidentFacts) (Summary, bool) {
 	if e.summary.FactsHash == hash {
 		return e.summary, e.pending
 	}
-	if s.ai != nil && !e.pending && (e.lastAI.IsZero() || now.Sub(e.lastAI) >= s.o.Refresh) {
+	// A new headline (other metric or segment, or a status change) is
+	// worth a fresh summary at once; smaller changes wait for Refresh.
+	changed := e.material != "" && e.material != material(f)
+	if s.ai != nil && !e.pending && (e.lastAI.IsZero() || changed || now.Sub(e.lastAI) >= s.o.Refresh) {
 		s.enqueue(e, f, now)
 	}
 	// Within the refresh window an AI summary of slightly older facts is
@@ -146,6 +153,31 @@ func (s *Service) Summary(f IncidentFacts) (Summary, bool) {
 	t, _ := s.template.Summarize(context.Background(), f)
 	e.summary = t
 	return t, e.pending
+}
+
+// Peek returns the best summary available now without asking for an AI
+// summary: the cached one if any, else the template.
+func (s *Service) Peek(f IncidentFacts) Summary {
+	s.mu.Lock()
+	e := s.entries[f.IncidentID]
+	var cached Summary
+	if e != nil && (e.summary.FactsHash == f.Hash() || e.summary.Source == SourceClaude) {
+		cached = e.summary
+	}
+	s.mu.Unlock()
+	if cached.Source != "" {
+		return cached
+	}
+	t, _ := s.template.Summarize(context.Background(), f)
+	return t
+}
+
+// Remaining is the AI calls left this hour, or -1 when unlimited or off.
+func (s *Service) Remaining() int {
+	if c, ok := s.ai.(*ClaudeSummarizer); ok {
+		return c.Remaining()
+	}
+	return -1
 }
 
 // Regenerate asks for a fresh AI summary now.
@@ -174,7 +206,7 @@ func (s *Service) Regenerate(f IncidentFacts) error {
 func (s *Service) enqueue(e *entry, f IncidentFacts, now time.Time) bool {
 	select {
 	case s.jobs <- f:
-		e.pending, e.lastAI = true, now
+		e.pending, e.lastAI, e.material = true, now, material(f)
 		return true
 	default:
 		s.o.Logger.Warn("summary queue full; keeping the template", "incident", f.IncidentID)
@@ -221,6 +253,15 @@ func (s *Service) evict() {
 		}
 		delete(s.entries, oldest)
 	}
+}
+
+// material is what makes a summary's headline: the explained metric and
+// direction, the segment it points to, severity, status, and the size of
+// the change to within a factor of two (so 160% -> 400% is new, 160% ->
+// 170% is not).
+func material(f IncidentFacts) string {
+	size := int(math.Log2(math.Abs(f.DeviationPct) + 1))
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%d", f.Metric, f.Direction, strings.Join(f.DrillDown, ","), f.Severity, f.Status, size)
 }
 
 // Close stops the workers; calls in flight are cancelled.

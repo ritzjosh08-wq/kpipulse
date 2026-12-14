@@ -70,6 +70,12 @@ export function connect() {
     const existed = upsertIncident(d.incident);
     emit("incident", { kind: d.kind, incident: d.incident, isNew: !existed });
   });
+  es.addEventListener("summary", (e) => {
+    // an AI summary (or its template fallback) finished in the background
+    track(e);
+    const d = parse(e);
+    if (d && d.incident_id) emit("summary", d);
+  });
   es.addEventListener("alert", track);
   es.addEventListener("demo", (e) => {
     track(e);

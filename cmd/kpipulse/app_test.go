@@ -49,7 +49,12 @@ func outage(minutes, outageAt int) []model.Point {
 
 func startApp(t *testing.T, cfg config.Config) (*App, string, func()) {
 	t.Helper()
-	app, err := NewApp(cfg, AppOptions{Version: "test"})
+	return startAppWith(t, cfg, AppOptions{Version: "test"})
+}
+
+func startAppWith(t *testing.T, cfg config.Config, o AppOptions) (*App, string, func()) {
+	t.Helper()
+	app, err := NewApp(cfg, o)
 	if err != nil {
 		t.Fatal(err)
 	}
