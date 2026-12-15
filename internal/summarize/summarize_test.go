@@ -91,8 +91,8 @@ func TestFactsFrom(t *testing.T) {
 				}
 			}
 		}},
-		{"segments: largest contribution first, deduplicated, capped", "localized_drop", func(t *testing.T, f IncidentFacts) {
-			if len(f.TopSegments) != 3 || f.TopSegments[0].Segment != "region=eu" || f.TopSegments[0].ContributionPct != 81.2 || f.TopSegments[1].Segment != "region=eu / channel=mobile" {
+		{"segments: drill-down answer first, then by contribution, deduplicated, capped", "localized_drop", func(t *testing.T, f IncidentFacts) {
+			if len(f.TopSegments) != 3 || f.TopSegments[0].Segment != "region=eu / channel=mobile" || f.TopSegments[0].ContributionPct != 74.4 || f.TopSegments[1].Segment != "region=eu" || f.TopSegments[1].ContributionPct != 81.2 {
 				t.Errorf("%+v", f.TopSegments)
 			}
 			if strings.Join(f.DrillDown, ",") != "region=eu,channel=mobile" {
@@ -157,5 +157,44 @@ func TestFactsPrimaryMetricIsTheExplainedOne(t *testing.T) {
 	f = FactsFrom(in, time.Minute)
 	if f.Metric != "orders" || f.TopSegments != nil || f.Correlated != nil {
 		t.Errorf("%+v", f)
+	}
+}
+
+// TestTopSegmentsFollowsDrillDown reproduces a live-demo report: the
+// single-dimension slice channel=mobile has the largest contribution, but
+// the engine's drill-down answer is region=EU / channel=mobile, and the
+// summary must lead with that answer.
+func TestTopSegmentsFollowsDrillDown(t *testing.T) {
+	eu := model.Dimension{Name: "region", Value: "EU"}
+	mob := model.Dimension{Name: "channel", Value: "mobile"}
+	report := func(top []model.Dimension) *model.RootCauseReport {
+		return &model.RootCauseReport{
+			TopPath: top,
+			Dimensions: []model.DimensionBreakdown{
+				{Dimension: "region", Segments: []model.Segment{{
+					Path: []model.Dimension{eu}, Actual: 53.4, Expected: 4.34, Contribution: 0.933,
+					Children: []model.Segment{{Path: []model.Dimension{eu, mob}, Actual: 50.7, Expected: 2.35, Contribution: 0.918}},
+				}}},
+				{Dimension: "channel", Segments: []model.Segment{{Path: []model.Dimension{mob}, Actual: 56.4, Expected: 5.87, Contribution: 0.96}}},
+			},
+		}
+	}
+	cases := []struct {
+		name  string
+		top   []model.Dimension
+		first string
+		n     int
+	}{
+		{"drill-down path leads", []model.Dimension{eu, mob}, "region=EU / channel=mobile", 3},
+		{"no path: largest contribution", nil, "channel=mobile", 3},
+		{"path not in tree: largest contribution", []model.Dimension{{Name: "region", Value: "US"}}, "channel=mobile", 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := topSegments(report(c.top))
+			if len(got) != c.n || got[0].Segment != c.first {
+				t.Fatalf("got %+v", got)
+			}
+		})
 	}
 }

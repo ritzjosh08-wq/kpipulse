@@ -39,18 +39,18 @@
     ],
     "top_segments": [
       {
-        "segment": "region=eu",
-        "actual": 0.011,
-        "expected": 0.0318,
-        "contribution_pct": 81.2,
-        "surprise": 0.061
-      },
-      {
         "segment": "region=eu / channel=mobile",
         "actual": 0.004,
         "expected": 0.031,
         "contribution_pct": 74.4,
         "surprise": 0.058
+      },
+      {
+        "segment": "region=eu",
+        "actual": 0.011,
+        "expected": 0.0318,
+        "contribution_pct": 81.2,
+        "surprise": 0.061
       },
       {
         "segment": "device=ios",
@@ -80,16 +80,16 @@
     ]
   },
   "summary": {
-    "headline": "checkout_conversion dropped 31.8% in region=eu (critical)",
-    "narrative": "From 14:05 to 14:50 UTC (46 min), checkout_conversion was 0.0219 against an expected 0.0321 (-31.8%). cusum, ewma, robust_z and seasonal flagged 3 anomalous buckets. region=eu accounts for 81.2% of the change (0.011 vs 0.0318 expected). payment_errors moved first (r = -0.91, 2 min apart).",
-    "likely_cause": "Something specific to region=eu: it explains 81.2% of the change.",
+    "headline": "checkout_conversion dropped 31.8% in region=eu / channel=mobile (critical)",
+    "narrative": "From 14:05 to 14:50 UTC (46 min), checkout_conversion was 0.0219 against an expected 0.0321 (-31.8%). cusum, ewma, robust_z and seasonal flagged 3 anomalous buckets. region=eu / channel=mobile accounts for 74.4% of the change (0.004 vs 0.031 expected). payment_errors moved first (r = -0.91, 2 min apart).",
+    "likely_cause": "Something specific to region=eu / channel=mobile: it explains 74.4% of the change.",
     "suggested_checks": [
-      "Check deploys, config and feature-flag changes that touch region=eu since 14:05 UTC.",
+      "Check deploys, config and feature-flag changes that touch region=eu / channel=mobile since 14:05 UTC.",
       "Look at payment_errors over the same window to see whether it is the cause or another symptom.",
       "Confirm checkout_conversion data is still arriving for every segment, to rule out a pipeline gap."
     ],
     "source": "template",
     "generated_at": "2026-12-14T15:00:00Z",
-    "facts_hash": "c904eacf15a44716"
+    "facts_hash": "ede8758abf7199b5"
   }
 }

@@ -172,8 +172,12 @@ func FactsFrom(in *model.Incident, step time.Duration) IncidentFacts {
 	return f
 }
 
-// topSegments takes the segments with the largest |contribution| across
-// all dimensions, deepest drill-down first when tied.
+// topSegments puts the segment at the end of the engine's drill-down path
+// first (that is the root-cause answer the UI shows and the evaluation
+// scores), then the segments with the largest |contribution| across all
+// dimensions, deepest drill-down first when tied. Ranking purely by
+// contribution let a single-dimension slice such as channel=mobile (96%)
+// outrank the drill-down answer region=EU / channel=mobile (92%).
 func topSegments(rc *model.RootCauseReport) []SegmentFact {
 	var all []model.Segment
 	var walk func(s model.Segment)
@@ -198,6 +202,15 @@ func topSegments(rc *model.RootCauseReport) []SegmentFact {
 		}
 		return all[i].Label() < all[j].Label()
 	})
+	if len(rc.TopPath) > 0 {
+		want := model.Segment{Path: rc.TopPath}.Label()
+		for i, s := range all {
+			if s.Label() == want {
+				all = append([]model.Segment{s}, append(all[:i:i], all[i+1:]...)...)
+				break
+			}
+		}
+	}
 	var out []SegmentFact
 	seen := map[string]bool{}
 	for _, s := range all {
